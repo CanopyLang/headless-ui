@@ -1,0 +1,161 @@
+module Test.Popover exposing (main)
+
+import Ui.Popover as Popover
+import Html
+import Test exposing (Test, describe, test)
+import Expect
+
+
+main : Test
+main =
+    describe "Ui.Popover"
+        [ initTests
+        , controlledModeTests
+        , updateMsgTests
+        , viewTests
+        ]
+
+
+sampleConfig : Popover.Config
+sampleConfig =
+    { id = "test-popover"
+    , placement = Popover.Bottom
+    , closeOnEscape = True
+    }
+
+
+initTests : Test
+initTests =
+    describe "init"
+        [ test "starts closed" <| \_ ->
+            Expect.equal (Popover.isOpen (Popover.init sampleConfig)) False
+        , test "with different placement starts closed" <| \_ ->
+            let
+                config = { sampleConfig | placement = Popover.Top }
+            in
+            Expect.equal (Popover.isOpen (Popover.init config)) False
+        ]
+
+
+controlledModeTests : Test
+controlledModeTests =
+    describe "controlled mode"
+        [ test "open sets isOpen to True" <| \_ ->
+            Expect.equal (Popover.isOpen (Popover.open (Popover.init sampleConfig))) True
+        , test "close sets isOpen to False" <| \_ ->
+            Expect.equal (Popover.isOpen (Popover.close (Popover.open (Popover.init sampleConfig)))) False
+        , test "close on already closed is no-op" <| \_ ->
+            Expect.equal (Popover.isOpen (Popover.close (Popover.init sampleConfig))) False
+        , test "open is idempotent" <| \_ ->
+            Expect.equal (Popover.isOpen (Popover.open (Popover.open (Popover.init sampleConfig)))) True
+        ]
+
+
+updateMsgTests : Test
+updateMsgTests =
+    describe "update with Msg"
+        [ test "TogglePopover opens closed" <| \_ ->
+            let
+                ( state, _ ) = Popover.update Popover.TogglePopover (Popover.init sampleConfig)
+            in
+            Expect.equal (Popover.isOpen state) True
+        , test "TogglePopover produces Opened" <| \_ ->
+            let
+                ( _, outMsg ) = Popover.update Popover.TogglePopover (Popover.init sampleConfig)
+            in
+            Expect.equal outMsg (Just Popover.Opened)
+        , test "TogglePopover closes open" <| \_ ->
+            let
+                opened = Popover.open (Popover.init sampleConfig)
+                ( state, _ ) = Popover.update Popover.TogglePopover opened
+            in
+            Expect.equal (Popover.isOpen state) False
+        , test "TogglePopover close produces Closed" <| \_ ->
+            let
+                opened = Popover.open (Popover.init sampleConfig)
+                ( _, outMsg ) = Popover.update Popover.TogglePopover opened
+            in
+            Expect.equal outMsg (Just Popover.Closed)
+        , test "ClosePopover closes open popover" <| \_ ->
+            let
+                opened = Popover.open (Popover.init sampleConfig)
+                ( state, _ ) = Popover.update Popover.ClosePopover opened
+            in
+            Expect.equal (Popover.isOpen state) False
+        , test "ClosePopover produces Closed" <| \_ ->
+            let
+                opened = Popover.open (Popover.init sampleConfig)
+                ( _, outMsg ) = Popover.update Popover.ClosePopover opened
+            in
+            Expect.equal outMsg (Just Popover.Closed)
+        , test "ClosePopover on closed is no-op" <| \_ ->
+            let
+                ( _, outMsg ) = Popover.update Popover.ClosePopover (Popover.init sampleConfig)
+            in
+            Expect.equal outMsg Nothing
+        , test "EscapePressed closes when enabled" <| \_ ->
+            let
+                opened = Popover.open (Popover.init sampleConfig)
+                ( state, _ ) = Popover.update Popover.EscapePressed opened
+            in
+            Expect.equal (Popover.isOpen state) False
+        , test "EscapePressed produces Closed" <| \_ ->
+            let
+                opened = Popover.open (Popover.init sampleConfig)
+                ( _, outMsg ) = Popover.update Popover.EscapePressed opened
+            in
+            Expect.equal outMsg (Just Popover.Closed)
+        , test "EscapePressed ignored when disabled" <| \_ ->
+            let
+                config = { sampleConfig | closeOnEscape = False }
+                opened = Popover.open (Popover.init config)
+                ( state, _ ) = Popover.update Popover.EscapePressed opened
+            in
+            Expect.equal (Popover.isOpen state) True
+        , test "EscapePressed when closed is no-op" <| \_ ->
+            let
+                ( _, outMsg ) = Popover.update Popover.EscapePressed (Popover.init sampleConfig)
+            in
+            Expect.equal outMsg Nothing
+        ]
+
+
+viewTests : Test
+viewTests =
+    describe "view"
+        [ test "closed popover renders" <| \_ ->
+            let
+                _ = Popover.view sampleConfig sampleViewCfg (Popover.init sampleConfig)
+            in
+            Expect.pass
+        , test "open popover renders" <| \_ ->
+            let
+                _ = Popover.view sampleConfig sampleViewCfg (Popover.open (Popover.init sampleConfig))
+            in
+            Expect.pass
+        , test "popover with escape disabled renders" <| \_ ->
+            let
+                config = { sampleConfig | closeOnEscape = False }
+                _ = Popover.view config sampleViewCfg (Popover.open (Popover.init config))
+            in
+            Expect.pass
+        , test "all placements render" <| \_ ->
+            let
+                placements = [ Popover.Top, Popover.TopStart, Popover.TopEnd, Popover.Bottom, Popover.BottomStart, Popover.BottomEnd, Popover.Left, Popover.LeftStart, Popover.LeftEnd, Popover.Right, Popover.RightStart, Popover.RightEnd ]
+                rendered = List.map (\p ->
+                    let
+                        config = { sampleConfig | placement = p }
+                    in
+                    Popover.view config sampleViewCfg (Popover.init config)
+                    ) placements
+            in
+            Expect.equal (List.length rendered) 12
+        ]
+
+
+sampleViewCfg : Popover.ViewConfig String
+sampleViewCfg =
+    { toMsg = \_ -> "msg"
+    , trigger = \attrs -> Html.button attrs [ Html.text "Click" ]
+    , content = \attrs -> Html.div attrs [ Html.text "Popover" ]
+    }

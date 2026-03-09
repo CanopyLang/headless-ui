@@ -1,0 +1,210 @@
+module Test.Accordion exposing (main)
+
+import Ui.Accordion as Accordion
+import Html
+import Test exposing (Test, describe, test)
+import Expect
+
+
+main : Test
+main =
+    describe "Ui.Accordion"
+        [ initTests
+        , expandCollapseTests
+        , toggleTests
+        , collapseModeTests
+        , updateMsgTests
+        , viewTests
+        ]
+
+
+multiConfig : Accordion.Config
+multiConfig =
+    { id = "test-acc"
+    , sections =
+        [ { id = "sec1", disabled = False }
+        , { id = "sec2", disabled = False }
+        , { id = "sec3", disabled = True }
+        ]
+    , expanded = [ "sec1" ]
+    , collapseMode = Accordion.Multiple
+    }
+
+
+singleConfig : Accordion.Config
+singleConfig =
+    { id = "test-acc"
+    , sections =
+        [ { id = "sec1", disabled = False }
+        , { id = "sec2", disabled = False }
+        , { id = "sec3", disabled = False }
+        ]
+    , expanded = [ "sec1" ]
+    , collapseMode = Accordion.Single
+    }
+
+
+initTests : Test
+initTests =
+    describe "init"
+        [ test "starts with configured expanded sections" <| \_ ->
+            Expect.equal (Accordion.expandedSections (Accordion.init multiConfig)) [ "sec1" ]
+        , test "starts with no expanded sections when empty" <| \_ ->
+            let
+                config = { multiConfig | expanded = [] }
+            in
+            Expect.equal (Accordion.expandedSections (Accordion.init config)) []
+        , test "starts with multiple expanded sections" <| \_ ->
+            let
+                config = { multiConfig | expanded = [ "sec1", "sec2" ] }
+            in
+            Expect.equal (Accordion.expandedSections (Accordion.init config)) [ "sec1", "sec2" ]
+        ]
+
+
+expandCollapseTests : Test
+expandCollapseTests =
+    describe "expand and collapse"
+        [ test "expand adds section" <| \_ ->
+            let
+                state = Accordion.init multiConfig |> Accordion.expand "sec2"
+            in
+            Expect.equal (List.member "sec2" (Accordion.expandedSections state)) True
+        , test "expand preserves existing" <| \_ ->
+            let
+                state = Accordion.init multiConfig |> Accordion.expand "sec2"
+            in
+            Expect.equal (List.member "sec1" (Accordion.expandedSections state)) True
+        , test "expand same section is idempotent" <| \_ ->
+            Expect.equal (Accordion.expandedSections (Accordion.expand "sec1" (Accordion.init multiConfig))) [ "sec1" ]
+        , test "collapse removes section" <| \_ ->
+            Expect.equal (Accordion.expandedSections (Accordion.collapse "sec1" (Accordion.init multiConfig))) []
+        , test "collapse non-expanded is no-op" <| \_ ->
+            Expect.equal (Accordion.expandedSections (Accordion.collapse "sec2" (Accordion.init multiConfig))) [ "sec1" ]
+        ]
+
+
+toggleTests : Test
+toggleTests =
+    describe "toggle"
+        [ test "toggle closed opens it" <| \_ ->
+            Expect.equal (List.member "sec2" (Accordion.expandedSections (Accordion.toggle "sec2" (Accordion.init multiConfig)))) True
+        , test "toggle open closes it" <| \_ ->
+            Expect.equal (List.member "sec1" (Accordion.expandedSections (Accordion.toggle "sec1" (Accordion.init multiConfig)))) False
+        , test "toggle twice returns to original" <| \_ ->
+            let
+                state =
+                    Accordion.init multiConfig
+                        |> Accordion.toggle "sec2"
+                        |> Accordion.toggle "sec2"
+            in
+            Expect.equal (Accordion.expandedSections state) [ "sec1" ]
+        ]
+
+
+collapseModeTests : Test
+collapseModeTests =
+    describe "collapse modes"
+        [ test "Single mode: expand closes other sections" <| \_ ->
+            Expect.equal (Accordion.expandedSections (Accordion.expand "sec2" (Accordion.init singleConfig))) [ "sec2" ]
+        , test "Single mode: only one open at a time" <| \_ ->
+            let
+                state = Accordion.init singleConfig |> Accordion.expand "sec2" |> Accordion.expand "sec3"
+            in
+            Expect.equal (Accordion.expandedSections state) [ "sec3" ]
+        , test "Multiple mode: multiple open" <| \_ ->
+            let
+                state = Accordion.init multiConfig |> Accordion.expand "sec2" |> Accordion.expand "sec3"
+            in
+            Expect.equal (List.length (Accordion.expandedSections state)) 3
+        ]
+
+
+updateMsgTests : Test
+updateMsgTests =
+    describe "update with Msg"
+        [ test "ToggleSection opens closed section" <| \_ ->
+            let
+                state = Accordion.init multiConfig
+                ( newState, _ ) = Accordion.update (Accordion.ToggleSection "sec2") state
+            in
+            Expect.equal (List.member "sec2" (Accordion.expandedSections newState)) True
+        , test "ToggleSection closes open section" <| \_ ->
+            let
+                state = Accordion.init multiConfig
+                ( newState, _ ) = Accordion.update (Accordion.ToggleSection "sec1") state
+            in
+            Expect.equal (List.member "sec1" (Accordion.expandedSections newState)) False
+        , test "ToggleSection produces SectionToggled with True" <| \_ ->
+            let
+                state = Accordion.init multiConfig
+                ( _, outMsg ) = Accordion.update (Accordion.ToggleSection "sec2") state
+            in
+            Expect.equal outMsg (Just (Accordion.SectionToggled "sec2" True))
+        , test "ToggleSection produces SectionToggled with False" <| \_ ->
+            let
+                state = Accordion.init multiConfig
+                ( _, outMsg ) = Accordion.update (Accordion.ToggleSection "sec1") state
+            in
+            Expect.equal outMsg (Just (Accordion.SectionToggled "sec1" False))
+        , test "FocusSection produces no OutMsg" <| \_ ->
+            let
+                state = Accordion.init multiConfig
+                ( _, outMsg ) = Accordion.update (Accordion.FocusSection "sec2") state
+            in
+            Expect.equal outMsg Nothing
+        , test "KeyOnHeader produces no OutMsg" <| \_ ->
+            let
+                state = Accordion.init multiConfig
+                ( _, outMsg ) = Accordion.update (Accordion.KeyOnHeader "sec1" 13) state
+            in
+            Expect.equal outMsg Nothing
+        , test "Single mode ToggleSection collapses others" <| \_ ->
+            let
+                state = Accordion.init singleConfig
+                ( newState, _ ) = Accordion.update (Accordion.ToggleSection "sec2") state
+            in
+            Expect.equal (Accordion.expandedSections newState) [ "sec2" ]
+        ]
+
+
+viewTests : Test
+viewTests =
+    describe "view"
+        [ test "accordion with one expanded renders" <| \_ ->
+            let
+                _ = Accordion.view multiConfig sampleViewCfg (Accordion.init multiConfig)
+            in
+            Expect.pass
+        , test "accordion with none expanded renders" <| \_ ->
+            let
+                config = { multiConfig | expanded = [] }
+                _ = Accordion.view config sampleViewCfg (Accordion.init config)
+            in
+            Expect.pass
+        , test "accordion with all expanded renders" <| \_ ->
+            let
+                config = { multiConfig | expanded = [ "sec1", "sec2", "sec3" ] }
+                _ = Accordion.view config sampleViewCfg (Accordion.init config)
+            in
+            Expect.pass
+        , test "single collapse mode renders" <| \_ ->
+            let
+                _ = Accordion.view singleConfig sampleViewCfg (Accordion.init singleConfig)
+            in
+            Expect.pass
+        ]
+
+
+sampleViewCfg : Accordion.ViewConfig String
+sampleViewCfg =
+    { toMsg = \_ -> "msg"
+    , container = \attrs children -> Html.div attrs children
+    , section = \sec state slots ->
+        Html.div []
+            [ slots.header []
+            , slots.panel []
+            ]
+    , headerContent = \sectionId -> Html.text sectionId
+    , panelContent = \sectionId -> Html.text ("Panel: " ++ sectionId)
+    }

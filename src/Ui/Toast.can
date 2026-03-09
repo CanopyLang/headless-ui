@@ -1,0 +1,245 @@
+module Ui.Toast exposing
+    ( State, Msg(..), OutMsg(..)
+    , Position(..), Severity(..), Toast, ToastId
+    , init, update, view
+    , add, dismiss, clear
+    , toasts, toastCount
+    )
+
+{-| Accessible toast notification queue with auto-dismiss, positioning,
+and ARIA live region support.
+
+Toast notifications use `role="status"` and `aria-live="polite"` to
+announce additions to screen readers without interrupting the user.
+
+# State
+@docs State, Msg, OutMsg
+
+# Configuration
+@docs Position, Severity, Toast, ToastId
+
+# TEA
+@docs init, update, view
+
+# Queue Management
+@docs add, dismiss, clear
+
+# Queries
+@docs toasts, toastCount
+-}
+
+import Html
+import Html.Attributes as Attr
+import Html.Events as Events
+
+
+-- TYPES
+
+
+{-| Opaque component state. Store in your model. -}
+type State
+    = State StateRecord
+
+
+type alias StateRecord =
+    { queue : List ToastEntry
+    , nextId : Int
+    , position : Position
+    , maxVisible : Int
+    }
+
+
+type alias ToastEntry =
+    { id : ToastId
+    , severity : Severity
+    , message : String
+    , dismissible : Bool
+    }
+
+
+{-| Unique identifier for a toast notification. -}
+type ToastId
+    = ToastId Int
+
+
+{-| Opaque internal messages. Delegate to `update`. -}
+type Msg
+    = DismissToast ToastId
+
+
+{-| Meaningful events communicated to the parent. -}
+type OutMsg
+    = Dismissed ToastId
+
+
+{-| Positioning of the toast container. -}
+type Position
+    = TopLeft
+    | TopCenter
+    | TopRight
+    | BottomLeft
+    | BottomCenter
+    | BottomRight
+
+
+{-| Visual severity level for toast styling. -}
+type Severity
+    = Info
+    | Success
+    | Warning
+    | Error
+
+
+{-| Configuration for creating a toast notification. -}
+type alias Toast =
+    { severity : Severity
+    , message : String
+    , dismissible : Bool
+    }
+
+
+-- INIT
+
+
+{-| Initialize toast state with position and maximum visible count. -}
+init : { position : Position, maxVisible : Int } -> State
+init config =
+    State
+        { queue = []
+        , nextId = 0
+        , position = config.position
+        , maxVisible = config.maxVisible
+        }
+
+
+-- UPDATE
+
+
+{-| Process an internal message. Returns updated state and an optional
+OutMsg when a toast is dismissed. -}
+update : Msg -> State -> ( State, Maybe OutMsg )
+update msg (State state) =
+    case msg of
+        DismissToast toastId ->
+            ( State { state | queue = List.filter (\e -> e.id /= toastId) state.queue }
+            , Just (Dismissed toastId)
+            )
+
+
+-- QUEUE MANAGEMENT
+
+
+{-| Add a toast to the queue. Returns the updated state and the assigned
+ToastId for later dismissal. -}
+add : Toast -> State -> ( State, ToastId )
+add toast (State state) =
+    let
+        newId =
+            ToastId state.nextId
+
+        entry =
+            { id = newId
+            , severity = toast.severity
+            , message = toast.message
+            , dismissible = toast.dismissible
+            }
+    in
+    ( State
+        { state
+            | queue = state.queue ++ [ entry ]
+            , nextId = state.nextId + 1
+        }
+    , newId
+    )
+
+
+{-| Dismiss a specific toast by ID. -}
+dismiss : ToastId -> State -> State
+dismiss toastId (State state) =
+    State { state | queue = List.filter (\e -> e.id /= toastId) state.queue }
+
+
+{-| Clear all toasts. -}
+clear : State -> State
+clear (State state) =
+    State { state | queue = [] }
+
+
+-- QUERIES
+
+
+{-| Get the list of currently visible toast IDs and severities. -}
+toasts : State -> List ( ToastId, Severity )
+toasts (State state) =
+    List.map (\e -> ( e.id, e.severity )) (List.take state.maxVisible state.queue)
+
+
+{-| Get the total number of toasts in the queue. -}
+toastCount : State -> Int
+toastCount (State state) =
+    List.length state.queue
+
+
+-- VIEW
+
+
+{-| Render the toast container with correct ARIA live region attributes. -}
+view : (Msg -> msg) -> State -> Html.Html msg
+view toMsg (State state) =
+    let
+        visibleEntries =
+            List.take state.maxVisible state.queue
+
+        containerAttrs =
+            [ Attr.attribute "role" "status"
+            , Attr.attribute "aria-live" "polite"
+            , Attr.attribute "aria-relevant" "additions"
+            , Attr.attribute "data-position" (positionStr state.position)
+            ]
+
+        renderedToasts =
+            List.map (viewToast toMsg) visibleEntries
+    in
+    Html.div containerAttrs renderedToasts
+
+
+viewToast : (Msg -> msg) -> ToastEntry -> Html.Html msg
+viewToast toMsg entry =
+    let
+        dismissBtn =
+            if entry.dismissible then
+                Html.button
+                    [ Events.onClick (toMsg (DismissToast entry.id))
+                    , Attr.attribute "aria-label" "Dismiss notification"
+                    ]
+                    [ Html.text "\u{00D7}" ]
+            else
+                Html.text ""
+    in
+    Html.div
+        [ Attr.attribute "data-severity" (severityStr entry.severity)
+        , Attr.attribute "role" "alert"
+        ]
+        [ Html.div [] [ Html.text entry.message ]
+        , dismissBtn
+        ]
+
+
+positionStr : Position -> String
+positionStr position =
+    case position of
+        TopLeft -> "top-left"
+        TopCenter -> "top-center"
+        TopRight -> "top-right"
+        BottomLeft -> "bottom-left"
+        BottomCenter -> "bottom-center"
+        BottomRight -> "bottom-right"
+
+
+severityStr : Severity -> String
+severityStr severity =
+    case severity of
+        Info -> "info"
+        Success -> "success"
+        Warning -> "warning"
+        Error -> "error"

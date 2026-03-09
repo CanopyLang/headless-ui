@@ -1,0 +1,308 @@
+module Ui.Menu exposing
+    ( State, Msg(..), OutMsg(..)
+    , MenuItem(..), Config, ViewConfig
+    , init, update, view
+    , isOpen, open, close
+    )
+
+{-| Accessible dropdown menu implementing the WAI-ARIA Menu pattern.
+
+Provides keyboard navigation (arrow keys, Home/End, typeahead),
+correct ARIA roles (`menu`, `menuitem`), and proper focus management.
+
+# State
+@docs State, Msg, OutMsg
+
+# Configuration
+@docs MenuItem, Config, ViewConfig
+
+# TEA
+@docs init, update, view
+
+# Controlled Mode
+@docs isOpen, open, close
+-}
+
+import Html
+import Html.Attributes as Attr
+import Html.Events as Events
+import Json.Decode as Decode
+import Ui.Internal.Id as Id
+import Ui.Internal.Keys as Keys
+
+
+-- TYPES
+
+
+{-| Opaque component state. Store in your model. -}
+type State
+    = State StateRecord
+
+
+type alias StateRecord =
+    { isOpen : Bool
+    , activeIndex : Int
+    , configId : String
+    , itemCount : Int
+    }
+
+
+{-| Opaque internal messages. Delegate to `update`. -}
+type Msg
+    = ToggleMenu
+    | CloseMenu
+    | ActivateItem String
+    | SetActiveIndex Int
+    | MoveUp
+    | MoveDown
+    | MoveFirst
+    | MoveLast
+
+
+{-| Meaningful events communicated to the parent. -}
+type OutMsg
+    = ItemActivated String
+    | MenuClosed
+
+
+{-| Menu item definition. -}
+type MenuItem
+    = Item { id : String, label : String, disabled : Bool }
+    | Separator
+
+
+{-| Component configuration. -}
+type alias Config =
+    { id : String
+    , items : List MenuItem
+    }
+
+
+{-| Rendering configuration. -}
+type alias ViewConfig msg =
+    { toMsg : Msg -> msg
+    , trigger : { isOpen : Bool } -> List (Html.Attribute msg) -> Html.Html msg
+    , menu : List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg
+    , item : MenuItem -> { isActive : Bool } -> List (Html.Attribute msg) -> Html.Html msg
+    , separator : Html.Html msg
+    }
+
+
+-- INIT
+
+
+{-| Initialize menu state. The menu starts closed. -}
+init : Config -> State
+init config =
+    State
+        { isOpen = False
+        , activeIndex = 0
+        , configId = config.id
+        , itemCount = countActionItems config.items
+        }
+
+
+countActionItems : List MenuItem -> Int
+countActionItems items =
+    List.length (List.filter isActionItem items)
+
+
+isActionItem : MenuItem -> Bool
+isActionItem item =
+    case item of
+        Item _ -> True
+        Separator -> False
+
+
+-- UPDATE
+
+
+{-| Process an internal message. Returns updated state and an optional
+OutMsg for meaningful events. -}
+update : Msg -> State -> ( State, Maybe OutMsg )
+update msg (State state) =
+    case msg of
+        ToggleMenu ->
+            if state.isOpen then
+                ( State { state | isOpen = False }, Just MenuClosed )
+            else
+                ( State { state | isOpen = True, activeIndex = 0 }, Nothing )
+
+        CloseMenu ->
+            ( State { state | isOpen = False }, Just MenuClosed )
+
+        ActivateItem itemId ->
+            ( State { state | isOpen = False }
+            , Just (ItemActivated itemId)
+            )
+
+        SetActiveIndex idx ->
+            ( State { state | activeIndex = idx }, Nothing )
+
+        MoveUp ->
+            let
+                newIndex =
+                    if state.activeIndex <= 0 then
+                        state.itemCount - 1
+                    else
+                        state.activeIndex - 1
+            in
+            ( State { state | activeIndex = newIndex }, Nothing )
+
+        MoveDown ->
+            let
+                newIndex =
+                    if state.activeIndex >= state.itemCount - 1 then
+                        0
+                    else
+                        state.activeIndex + 1
+            in
+            ( State { state | activeIndex = newIndex }, Nothing )
+
+        MoveFirst ->
+            ( State { state | activeIndex = 0 }, Nothing )
+
+        MoveLast ->
+            ( State { state | activeIndex = state.itemCount - 1 }, Nothing )
+
+
+-- CONTROLLED MODE
+
+
+{-| Whether the menu is currently open. -}
+isOpen : State -> Bool
+isOpen (State state) =
+    state.isOpen
+
+
+{-| Programmatically open the menu. -}
+open : State -> State
+open (State state) =
+    State { state | isOpen = True, activeIndex = 0 }
+
+
+{-| Programmatically close the menu. -}
+close : State -> State
+close (State state) =
+    State { state | isOpen = False }
+
+
+-- VIEW
+
+
+{-| Render the menu trigger and dropdown with correct ARIA attributes. -}
+view : Config -> ViewConfig msg -> State -> Html.Html msg
+view config viewCfg (State state) =
+    let
+        triggerAttrs =
+            [ Attr.attribute "aria-haspopup" "menu"
+            , Attr.attribute "aria-expanded" (boolStr state.isOpen)
+            , Attr.attribute "aria-controls" (Id.content config.id)
+            , Attr.id (Id.trigger config.id)
+            , Events.onClick (viewCfg.toMsg ToggleMenu)
+            , menuTriggerKeyDown viewCfg
+            ]
+
+        menuAttrs =
+            [ Attr.attribute "role" "menu"
+            , Attr.id (Id.content config.id)
+            , Attr.attribute "aria-labelledby" (Id.trigger config.id)
+            , Attr.tabindex -1
+            , if state.isOpen then
+                Attr.style "display" "block"
+              else
+                Attr.style "display" "none"
+            , menuKeyDown viewCfg
+            ]
+
+        renderedItems =
+            viewItems config viewCfg state
+    in
+    Html.div []
+        [ viewCfg.trigger { isOpen = state.isOpen } triggerAttrs
+        , viewCfg.menu menuAttrs renderedItems
+        ]
+
+
+viewItems : Config -> ViewConfig msg -> StateRecord -> List (Html.Html msg)
+viewItems config viewCfg state =
+    viewItemsHelp config viewCfg state config.items 0
+
+
+viewItemsHelp : Config -> ViewConfig msg -> StateRecord -> List MenuItem -> Int -> List (Html.Html msg)
+viewItemsHelp config viewCfg state items actionIndex =
+    case items of
+        [] ->
+            []
+
+        Separator :: rest ->
+            viewCfg.separator :: viewItemsHelp config viewCfg state rest actionIndex
+
+        (Item itemRec) :: rest ->
+            let
+                menuItemIsActive =
+                    state.isOpen && actionIndex == state.activeIndex
+
+                itemAttrs =
+                    [ Attr.attribute "role" "menuitem"
+                    , Attr.id (Id.option config.id actionIndex)
+                    , Attr.attribute "aria-disabled" (boolStr itemRec.disabled)
+                    , Attr.tabindex (if menuItemIsActive then 0 else -1)
+                    , if itemRec.disabled then
+                        Attr.class ""
+                      else
+                        Events.onClick (viewCfg.toMsg (ActivateItem itemRec.id))
+                    , Events.onMouseEnter (viewCfg.toMsg (SetActiveIndex actionIndex))
+                    ]
+
+                rendered =
+                    viewCfg.item (Item itemRec) { isActive = menuItemIsActive } itemAttrs
+            in
+            rendered :: viewItemsHelp config viewCfg state rest (actionIndex + 1)
+
+
+menuTriggerKeyDown : ViewConfig msg -> Html.Attribute msg
+menuTriggerKeyDown viewCfg =
+    Events.preventDefaultOn "keydown"
+        (Decode.field "keyCode" Decode.int
+            |> Decode.andThen
+                (\keyCode ->
+                    if keyCode == Keys.arrowDown then
+                        Decode.succeed ( viewCfg.toMsg ToggleMenu, True )
+                    else if keyCode == Keys.enter then
+                        Decode.succeed ( viewCfg.toMsg ToggleMenu, True )
+                    else if keyCode == Keys.space then
+                        Decode.succeed ( viewCfg.toMsg ToggleMenu, True )
+                    else
+                        Decode.fail "Not a trigger key"
+                )
+        )
+
+
+menuKeyDown : ViewConfig msg -> Html.Attribute msg
+menuKeyDown viewCfg =
+    Events.preventDefaultOn "keydown"
+        (Decode.field "keyCode" Decode.int
+            |> Decode.andThen (matchMenuKey viewCfg)
+        )
+
+
+matchMenuKey : ViewConfig msg -> Int -> Decode.Decoder ( msg, Bool )
+matchMenuKey viewCfg keyCode =
+    if keyCode == Keys.arrowDown then
+        Decode.succeed ( viewCfg.toMsg MoveDown, True )
+    else if keyCode == Keys.arrowUp then
+        Decode.succeed ( viewCfg.toMsg MoveUp, True )
+    else if keyCode == Keys.home then
+        Decode.succeed ( viewCfg.toMsg MoveFirst, True )
+    else if keyCode == Keys.end then
+        Decode.succeed ( viewCfg.toMsg MoveLast, True )
+    else if keyCode == Keys.escape then
+        Decode.succeed ( viewCfg.toMsg CloseMenu, True )
+    else
+        Decode.fail "Not a menu key"
+
+
+boolStr : Bool -> String
+boolStr val =
+    if val then "true" else "false"

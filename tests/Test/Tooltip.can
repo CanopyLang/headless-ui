@@ -1,0 +1,110 @@
+module Test.Tooltip exposing (main)
+
+import Html
+import Ui.Tooltip as Tooltip
+import Test exposing (Test, describe, test)
+import Expect
+
+
+main : Test
+main =
+    describe "Ui.Tooltip"
+        [ initTests
+        , updateMsgTests
+        , placementTests
+        , viewTests
+        ]
+
+
+sampleConfig : Tooltip.Config
+sampleConfig =
+    { id = "test-tooltip"
+    , placement = Tooltip.Top
+    }
+
+
+sampleViewConfig : Tooltip.ViewConfig String
+sampleViewConfig =
+    { toMsg = \_ -> "msg"
+    , trigger = \attrs -> Html.button attrs [ Html.text "hover me" ]
+    , content = \attrs -> Html.div attrs [ Html.text "tooltip text" ]
+    }
+
+
+initTests : Test
+initTests =
+    describe "init"
+        [ test "starts hidden" <| \_ ->
+            Expect.equal (Tooltip.isVisible (Tooltip.init sampleConfig)) False
+        , test "with Bottom placement starts hidden" <| \_ ->
+            Expect.equal (Tooltip.isVisible (Tooltip.init { sampleConfig | placement = Tooltip.Bottom })) False
+        ]
+
+
+updateMsgTests : Test
+updateMsgTests =
+    describe "update with Msg"
+        [ test "Show makes visible" <| \_ ->
+            Expect.equal (Tooltip.isVisible (Tooltip.update Tooltip.Show (Tooltip.init sampleConfig))) True
+        , test "Hide makes hidden" <| \_ ->
+            Expect.equal (Tooltip.isVisible (Tooltip.update Tooltip.Hide (Tooltip.update Tooltip.Show (Tooltip.init sampleConfig)))) False
+        , test "Hide on hidden is no-op" <| \_ ->
+            Expect.equal (Tooltip.isVisible (Tooltip.update Tooltip.Hide (Tooltip.init sampleConfig))) False
+        , test "EscapePressed hides visible" <| \_ ->
+            Expect.equal (Tooltip.isVisible (Tooltip.update Tooltip.EscapePressed (Tooltip.update Tooltip.Show (Tooltip.init sampleConfig)))) False
+        , test "EscapePressed on hidden is no-op" <| \_ ->
+            Expect.equal (Tooltip.isVisible (Tooltip.update Tooltip.EscapePressed (Tooltip.init sampleConfig))) False
+        , test "Show Show is idempotent" <| \_ ->
+            Expect.equal (Tooltip.isVisible (Tooltip.update Tooltip.Show (Tooltip.update Tooltip.Show (Tooltip.init sampleConfig)))) True
+        , test "Show Hide Show visible" <| \_ ->
+            let
+                state = Tooltip.init sampleConfig
+                    |> Tooltip.update Tooltip.Show
+                    |> Tooltip.update Tooltip.Hide
+                    |> Tooltip.update Tooltip.Show
+            in
+            Expect.equal (Tooltip.isVisible state) True
+        ]
+
+
+placementTests : Test
+placementTests =
+    describe "placement variants render"
+        [ test "Top view renders" <| \_ ->
+            let
+                _ = Tooltip.view { sampleConfig | placement = Tooltip.Top } sampleViewConfig (Tooltip.init sampleConfig)
+            in
+            Expect.pass
+        , test "Bottom view renders" <| \_ ->
+            let
+                _ = Tooltip.view { sampleConfig | placement = Tooltip.Bottom } sampleViewConfig (Tooltip.init sampleConfig)
+            in
+            Expect.pass
+        , test "Left view renders" <| \_ ->
+            let
+                _ = Tooltip.view { sampleConfig | placement = Tooltip.Left } sampleViewConfig (Tooltip.init sampleConfig)
+            in
+            Expect.pass
+        , test "Right view renders" <| \_ ->
+            let
+                _ = Tooltip.view { sampleConfig | placement = Tooltip.Right } sampleViewConfig (Tooltip.init sampleConfig)
+            in
+            Expect.pass
+        ]
+
+
+viewTests : Test
+viewTests =
+    describe "view"
+        [ test "hidden tooltip renders" <| \_ ->
+            let
+                _ = Tooltip.view sampleConfig sampleViewConfig (Tooltip.init sampleConfig)
+            in
+            Expect.pass
+        , test "visible tooltip renders" <| \_ ->
+            let
+                shown = Tooltip.update Tooltip.Show (Tooltip.init sampleConfig)
+                _ = Tooltip.view sampleConfig sampleViewConfig shown
+            in
+            Expect.pass
+        ]

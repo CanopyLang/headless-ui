@@ -1,0 +1,60 @@
+module Test.Id exposing (main)
+
+import Ui.Internal.Id as Id
+import Test exposing (Test, describe, test)
+import Expect
+
+
+main : Test
+main =
+    describe "Ui.Internal.Id"
+        [ buildTests
+        , suffixTests
+        , indexedTests
+        ]
+
+
+buildTests : Test
+buildTests =
+    describe "build"
+        [ test "concatenates base and suffix with hyphen" <| \_ ->
+            Expect.equal (Id.build "dialog" "title") "dialog-title"
+        , test "works with empty suffix" <| \_ ->
+            Expect.equal (Id.build "dialog" "") "dialog-"
+        , test "works with empty base" <| \_ ->
+            Expect.equal (Id.build "" "title") "-title"
+        ]
+
+
+suffixTests : Test
+suffixTests =
+    describe "standard suffixes"
+        [ test "trigger appends -trigger" <| \_ ->
+            Expect.equal (Id.trigger "my-dialog") "my-dialog-trigger"
+        , test "content appends -content" <| \_ ->
+            Expect.equal (Id.content "my-popover") "my-popover-content"
+        , test "title appends -title" <| \_ ->
+            Expect.equal (Id.title "dlg") "dlg-title"
+        , test "description appends -description" <| \_ ->
+            Expect.equal (Id.description "dlg") "dlg-description"
+        , test "listbox appends -listbox" <| \_ ->
+            Expect.equal (Id.listbox "select") "select-listbox"
+        , test "panel builds section panel id" <| \_ ->
+            Expect.equal (Id.panel "acc" "section1") "acc-section1-panel"
+        , test "header builds section header id" <| \_ ->
+            Expect.equal (Id.header "acc" "section1") "acc-section1-header"
+        ]
+
+
+indexedTests : Test
+indexedTests =
+    describe "indexed IDs"
+        [ test "option at index 0" <| \_ ->
+            Expect.equal (Id.option "select" 0) "select-option-0"
+        , test "option at index 5" <| \_ ->
+            Expect.equal (Id.option "select" 5) "select-option-5"
+        , test "tabId builds tab id" <| \_ ->
+            Expect.equal (Id.tabId "tabs" "home") "tabs-home-tab"
+        , test "tabPanelId builds tab panel id" <| \_ ->
+            Expect.equal (Id.tabPanelId "tabs" "home") "tabs-home-panel"
+        ]

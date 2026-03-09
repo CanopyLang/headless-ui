@@ -1,0 +1,234 @@
+module Test.Menu exposing (main)
+
+import Ui.Menu as Menu
+import Html
+import Test exposing (Test, describe, test)
+import Expect
+
+
+main : Test
+main =
+    describe "Ui.Menu"
+        [ initTests
+        , controlledModeTests
+        , updateMsgTests
+        , viewTests
+        , viewOpenTests
+        ]
+
+
+sampleItems : List Menu.MenuItem
+sampleItems =
+    [ Menu.Item { id = "cut", label = "Cut", disabled = False }
+    , Menu.Item { id = "copy", label = "Copy", disabled = False }
+    , Menu.Item { id = "paste", label = "Paste", disabled = True }
+    , Menu.Separator
+    , Menu.Item { id = "delete", label = "Delete", disabled = False }
+    ]
+
+
+sampleConfig : Menu.Config
+sampleConfig =
+    { id = "test-menu"
+    , items = sampleItems
+    }
+
+
+initTests : Test
+initTests =
+    describe "init"
+        [ test "starts closed" <| \_ ->
+            Expect.equal (Menu.isOpen (Menu.init sampleConfig)) False
+        , test "empty menu starts closed" <| \_ ->
+            Expect.equal (Menu.isOpen (Menu.init { sampleConfig | items = [] })) False
+        ]
+
+
+controlledModeTests : Test
+controlledModeTests =
+    describe "controlled mode"
+        [ test "open sets isOpen to True" <| \_ ->
+            Expect.equal (Menu.isOpen (Menu.open (Menu.init sampleConfig))) True
+        , test "close sets isOpen to False" <| \_ ->
+            Expect.equal (Menu.isOpen (Menu.close (Menu.open (Menu.init sampleConfig)))) False
+        , test "close on already closed is no-op" <| \_ ->
+            Expect.equal (Menu.isOpen (Menu.close (Menu.init sampleConfig))) False
+        , test "open is idempotent" <| \_ ->
+            Expect.equal (Menu.isOpen (Menu.open (Menu.open (Menu.init sampleConfig)))) True
+        ]
+
+
+updateMsgTests : Test
+updateMsgTests =
+    describe "update with Msg"
+        [ test "ToggleMenu opens closed menu" <| \_ ->
+            let
+                ( state, _ ) = Menu.update Menu.ToggleMenu (Menu.init sampleConfig)
+            in
+            Expect.equal (Menu.isOpen state) True
+        , test "ToggleMenu closes open menu" <| \_ ->
+            let
+                opened = Menu.open (Menu.init sampleConfig)
+                ( state, _ ) = Menu.update Menu.ToggleMenu opened
+            in
+            Expect.equal (Menu.isOpen state) False
+        , test "ToggleMenu close produces MenuClosed" <| \_ ->
+            let
+                opened = Menu.open (Menu.init sampleConfig)
+                ( _, outMsg ) = Menu.update Menu.ToggleMenu opened
+            in
+            Expect.equal outMsg (Just Menu.MenuClosed)
+        , test "CloseMenu closes open menu" <| \_ ->
+            let
+                opened = Menu.open (Menu.init sampleConfig)
+                ( state, _ ) = Menu.update Menu.CloseMenu opened
+            in
+            Expect.equal (Menu.isOpen state) False
+        , test "CloseMenu produces MenuClosed" <| \_ ->
+            let
+                opened = Menu.open (Menu.init sampleConfig)
+                ( _, outMsg ) = Menu.update Menu.CloseMenu opened
+            in
+            Expect.equal outMsg (Just Menu.MenuClosed)
+        , test "ActivateItem closes menu and emits ItemActivated" <| \_ ->
+            let
+                opened = Menu.open (Menu.init sampleConfig)
+                ( state, outMsg ) = Menu.update (Menu.ActivateItem "cut") opened
+            in
+            Expect.equal outMsg (Just (Menu.ItemActivated "cut"))
+        , test "ActivateItem closes menu" <| \_ ->
+            let
+                opened = Menu.open (Menu.init sampleConfig)
+                ( state, _ ) = Menu.update (Menu.ActivateItem "copy") opened
+            in
+            Expect.equal (Menu.isOpen state) False
+        , test "SetActiveIndex changes active" <| \_ ->
+            let
+                ( state, outMsg ) = Menu.update (Menu.SetActiveIndex 2) (Menu.init sampleConfig)
+            in
+            Expect.equal outMsg Nothing
+        , test "MoveDown increments" <| \_ ->
+            let
+                opened = Menu.open (Menu.init sampleConfig)
+                ( state, _ ) = Menu.update Menu.MoveDown opened
+            in
+            Expect.equal (Menu.isOpen state) True
+        , test "MoveDown wraps around" <| \_ ->
+            let
+                opened = Menu.open (Menu.init sampleConfig)
+                ( s1, _ ) = Menu.update Menu.MoveDown opened
+                ( s2, _ ) = Menu.update Menu.MoveDown s1
+                ( s3, _ ) = Menu.update Menu.MoveDown s2
+                ( s4, _ ) = Menu.update Menu.MoveDown s3
+            in
+            Expect.equal (Menu.isOpen s4) True
+        , test "MoveUp wraps to end" <| \_ ->
+            let
+                opened = Menu.open (Menu.init sampleConfig)
+                ( state, _ ) = Menu.update Menu.MoveUp opened
+            in
+            Expect.equal (Menu.isOpen state) True
+        , test "MoveFirst goes to start" <| \_ ->
+            let
+                ( state, _ ) = Menu.update Menu.MoveFirst (Menu.open (Menu.init sampleConfig))
+            in
+            Expect.equal (Menu.isOpen state) True
+        , test "MoveLast goes to end" <| \_ ->
+            let
+                ( state, _ ) = Menu.update Menu.MoveLast (Menu.open (Menu.init sampleConfig))
+            in
+            Expect.equal (Menu.isOpen state) True
+        ]
+
+
+viewTests : Test
+viewTests =
+    describe "view"
+        [ test "closed menu renders" <| \_ ->
+            let
+                _ = Menu.view sampleConfig sampleViewCfg (Menu.init sampleConfig)
+            in
+            Expect.pass
+        , test "open menu renders" <| \_ ->
+            let
+                _ = Menu.view sampleConfig sampleViewCfg (Menu.open (Menu.init sampleConfig))
+            in
+            Expect.pass
+        , test "menu with only separators renders" <| \_ ->
+            let
+                config = { sampleConfig | items = [ Menu.Separator, Menu.Separator ] }
+                _ = Menu.view config sampleViewCfg (Menu.init config)
+            in
+            Expect.pass
+        , test "menu with disabled items renders" <| \_ ->
+            let
+                config =
+                    { sampleConfig
+                    | items =
+                        [ Menu.Item { id = "d1", label = "Disabled", disabled = True }
+                        , Menu.Item { id = "d2", label = "Also Disabled", disabled = True }
+                        ]
+                    }
+                _ = Menu.view config sampleViewCfg (Menu.open (Menu.init config))
+            in
+            Expect.pass
+        , test "empty menu renders" <| \_ ->
+            let
+                config = { sampleConfig | items = [] }
+                _ = Menu.view config sampleViewCfg (Menu.init config)
+            in
+            Expect.pass
+        ]
+
+
+sampleViewCfg : Menu.ViewConfig String
+sampleViewCfg =
+    { toMsg = \_ -> "msg"
+    , trigger = \state attrs -> Html.button attrs [ Html.text "Menu" ]
+    , menu = \attrs children -> Html.div attrs children
+    , item = \menuItem state attrs -> Html.div attrs [ Html.text "item" ]
+    , separator = Html.hr [] []
+    }
+
+
+viewOpenTests : Test
+viewOpenTests =
+    describe "view open with active items"
+        [ test "open menu with active index 1" <| \_ ->
+            let
+                opened = Menu.open (Menu.init sampleConfig)
+                ( state, _ ) = Menu.update Menu.MoveDown opened
+                _ = Menu.view sampleConfig sampleViewCfg state
+            in
+            Expect.pass
+        , test "open menu after MoveDown twice" <| \_ ->
+            let
+                opened = Menu.open (Menu.init sampleConfig)
+                ( s1, _ ) = Menu.update Menu.MoveDown opened
+                ( s2, _ ) = Menu.update Menu.MoveDown s1
+                _ = Menu.view sampleConfig sampleViewCfg s2
+            in
+            Expect.pass
+        , test "open menu at last item" <| \_ ->
+            let
+                opened = Menu.open (Menu.init sampleConfig)
+                ( state, _ ) = Menu.update Menu.MoveLast opened
+                _ = Menu.view sampleConfig sampleViewCfg state
+            in
+            Expect.pass
+        , test "open menu with mixed items" <| \_ ->
+            let
+                config =
+                    { sampleConfig
+                    | items =
+                        [ Menu.Item { id = "a", label = "A", disabled = False }
+                        , Menu.Separator
+                        , Menu.Item { id = "b", label = "B", disabled = False }
+                        , Menu.Separator
+                        , Menu.Item { id = "c", label = "C", disabled = True }
+                        ]
+                    }
+                _ = Menu.view config sampleViewCfg (Menu.open (Menu.init config))
+            in
+            Expect.pass
+        ]

@@ -1,0 +1,266 @@
+module Test.Select exposing (main)
+
+import Ui.Select as Select
+import Html
+import Test exposing (Test, describe, test)
+import Expect
+
+
+main : Test
+main =
+    describe "Ui.Select"
+        [ initTests
+        , updateMsgTests
+        , queryTests
+        , viewTests
+        , viewOpenTests
+        ]
+
+
+sampleOptions : List (Select.Option String)
+sampleOptions =
+    [ { value = "a", label = "Apple", disabled = False }
+    , { value = "b", label = "Banana", disabled = False }
+    , { value = "c", label = "Cherry", disabled = True }
+    ]
+
+
+sampleConfig : Select.Config String
+sampleConfig =
+    { id = "test-select"
+    , options = sampleOptions
+    , selected = Nothing
+    , placeholder = "Choose..."
+    , disabled = False
+    , toLabel = identity
+    }
+
+
+initTests : Test
+initTests =
+    describe "init"
+        [ test "starts closed" <| \_ ->
+            Expect.equal (Select.isOpen (Select.init sampleConfig)) False
+        , test "active option is Nothing when closed" <| \_ ->
+            Expect.equal (Select.activeOption (Select.init sampleConfig)) Nothing
+        ]
+
+
+updateMsgTests : Test
+updateMsgTests =
+    describe "update with Msg"
+        [ test "Toggle opens closed select" <| \_ ->
+            let
+                ( state, _ ) = Select.update sampleConfig Select.Toggle (Select.init sampleConfig)
+            in
+            Expect.equal (Select.isOpen state) True
+        , test "Toggle produces Opened OutMsg" <| \_ ->
+            let
+                ( _, outMsg ) = Select.update sampleConfig Select.Toggle (Select.init sampleConfig)
+            in
+            Expect.equal outMsg (Just Select.Opened)
+        , test "Toggle closes open select" <| \_ ->
+            let
+                ( opened, _ ) = Select.update sampleConfig Select.Toggle (Select.init sampleConfig)
+                ( state, _ ) = Select.update sampleConfig Select.Toggle opened
+            in
+            Expect.equal (Select.isOpen state) False
+        , test "Toggle close produces Closed OutMsg" <| \_ ->
+            let
+                ( opened, _ ) = Select.update sampleConfig Select.Toggle (Select.init sampleConfig)
+                ( _, outMsg ) = Select.update sampleConfig Select.Toggle opened
+            in
+            Expect.equal outMsg (Just Select.Closed)
+        , test "OpenList opens select" <| \_ ->
+            let
+                ( state, _ ) = Select.update sampleConfig Select.OpenList (Select.init sampleConfig)
+            in
+            Expect.equal (Select.isOpen state) True
+        , test "OpenList on already open is no-op" <| \_ ->
+            let
+                ( opened, _ ) = Select.update sampleConfig Select.Toggle (Select.init sampleConfig)
+                ( _, outMsg ) = Select.update sampleConfig Select.OpenList opened
+            in
+            Expect.equal outMsg Nothing
+        , test "CloseList closes select" <| \_ ->
+            let
+                ( opened, _ ) = Select.update sampleConfig Select.Toggle (Select.init sampleConfig)
+                ( state, _ ) = Select.update sampleConfig Select.CloseList opened
+            in
+            Expect.equal (Select.isOpen state) False
+        , test "CloseList on closed is no-op" <| \_ ->
+            let
+                ( _, outMsg ) = Select.update sampleConfig Select.CloseList (Select.init sampleConfig)
+            in
+            Expect.equal outMsg Nothing
+        , test "MoveDown increments active index" <| \_ ->
+            let
+                ( opened, _ ) = Select.update sampleConfig Select.Toggle (Select.init sampleConfig)
+                ( state, _ ) = Select.update sampleConfig Select.MoveDown opened
+            in
+            Expect.equal (Select.activeOption state) (Just 1)
+        , test "MoveDown wraps around" <| \_ ->
+            let
+                ( opened, _ ) = Select.update sampleConfig Select.Toggle (Select.init sampleConfig)
+                ( s1, _ ) = Select.update sampleConfig Select.MoveDown opened
+                ( s2, _ ) = Select.update sampleConfig Select.MoveDown s1
+                ( s3, _ ) = Select.update sampleConfig Select.MoveDown s2
+            in
+            Expect.equal (Select.activeOption s3) (Just 0)
+        , test "MoveUp decrements active index" <| \_ ->
+            let
+                ( opened, _ ) = Select.update sampleConfig Select.Toggle (Select.init sampleConfig)
+                ( s1, _ ) = Select.update sampleConfig Select.MoveDown opened
+                ( state, _ ) = Select.update sampleConfig Select.MoveUp s1
+            in
+            Expect.equal (Select.activeOption state) (Just 0)
+        , test "MoveUp wraps to end" <| \_ ->
+            let
+                ( opened, _ ) = Select.update sampleConfig Select.Toggle (Select.init sampleConfig)
+                ( state, _ ) = Select.update sampleConfig Select.MoveUp opened
+            in
+            Expect.equal (Select.activeOption state) (Just 2)
+        , test "MoveFirst goes to index 0" <| \_ ->
+            let
+                ( opened, _ ) = Select.update sampleConfig Select.Toggle (Select.init sampleConfig)
+                ( s1, _ ) = Select.update sampleConfig Select.MoveDown opened
+                ( state, _ ) = Select.update sampleConfig Select.MoveFirst s1
+            in
+            Expect.equal (Select.activeOption state) (Just 0)
+        , test "MoveLast goes to last index" <| \_ ->
+            let
+                ( opened, _ ) = Select.update sampleConfig Select.Toggle (Select.init sampleConfig)
+                ( state, _ ) = Select.update sampleConfig Select.MoveLast opened
+            in
+            Expect.equal (Select.activeOption state) (Just 2)
+        , test "SetActive sets specific index" <| \_ ->
+            let
+                ( opened, _ ) = Select.update sampleConfig Select.Toggle (Select.init sampleConfig)
+                ( state, _ ) = Select.update sampleConfig (Select.SetActive 2) opened
+            in
+            Expect.equal (Select.activeOption state) (Just 2)
+        , test "SelectActive selects the active option" <| \_ ->
+            let
+                ( opened, _ ) = Select.update sampleConfig Select.Toggle (Select.init sampleConfig)
+                ( _, outMsg ) = Select.update sampleConfig Select.SelectActive opened
+            in
+            Expect.equal outMsg (Just (Select.Selected "a"))
+        , test "SelectActive closes the listbox" <| \_ ->
+            let
+                ( opened, _ ) = Select.update sampleConfig Select.Toggle (Select.init sampleConfig)
+                ( state, _ ) = Select.update sampleConfig Select.SelectActive opened
+            in
+            Expect.equal (Select.isOpen state) False
+        , test "SelectActive on disabled option does nothing" <| \_ ->
+            let
+                ( opened, _ ) = Select.update sampleConfig Select.Toggle (Select.init sampleConfig)
+                ( s1, _ ) = Select.update sampleConfig (Select.SetActive 2) opened
+                ( _, outMsg ) = Select.update sampleConfig Select.SelectActive s1
+            in
+            Expect.equal outMsg Nothing
+        , test "TypeChar finds matching option" <| \_ ->
+            let
+                ( opened, _ ) = Select.update sampleConfig Select.Toggle (Select.init sampleConfig)
+                ( state, _ ) = Select.update sampleConfig (Select.TypeChar "b") opened
+            in
+            Expect.equal (Select.activeOption state) (Just 1)
+        , test "TypeChar with no match keeps current" <| \_ ->
+            let
+                ( opened, _ ) = Select.update sampleConfig Select.Toggle (Select.init sampleConfig)
+                ( state, _ ) = Select.update sampleConfig (Select.TypeChar "z") opened
+            in
+            Expect.equal (Select.activeOption state) (Just 0)
+        ]
+
+
+queryTests : Test
+queryTests =
+    describe "queries"
+        [ test "isOpen initially false" <| \_ ->
+            Expect.equal (Select.isOpen (Select.init sampleConfig)) False
+        , test "activeOption initially Nothing" <| \_ ->
+            Expect.equal (Select.activeOption (Select.init sampleConfig)) Nothing
+        , test "config with empty options" <| \_ ->
+            let
+                config = { sampleConfig | options = [] }
+            in
+            Expect.equal (Select.isOpen (Select.init config)) False
+        ]
+
+
+viewTests : Test
+viewTests =
+    describe "view"
+        [ test "closed select renders" <| \_ ->
+            let
+                _ = Select.view sampleConfig sampleViewCfg (Select.init sampleConfig)
+            in
+            Expect.pass
+        , test "open select renders" <| \_ ->
+            let
+                ( opened, _ ) = Select.update sampleConfig Select.Toggle (Select.init sampleConfig)
+                _ = Select.view sampleConfig sampleViewCfg opened
+            in
+            Expect.pass
+        , test "select with selection renders" <| \_ ->
+            let
+                config = { sampleConfig | selected = Just "b" }
+                _ = Select.view config sampleViewCfg (Select.init config)
+            in
+            Expect.pass
+        , test "disabled select renders" <| \_ ->
+            let
+                config = { sampleConfig | disabled = True }
+                _ = Select.view config sampleViewCfg (Select.init config)
+            in
+            Expect.pass
+        ]
+
+
+sampleViewCfg : Select.ViewConfig String String
+sampleViewCfg =
+    { toMsg = \_ -> "msg"
+    , trigger = \state attrs -> Html.button attrs [ Html.text (Maybe.withDefault "Choose" state.selectedLabel) ]
+    , option = \opt state attrs -> Html.div attrs [ Html.text opt.label ]
+    , listbox = \attrs children -> Html.ul attrs children
+    }
+
+
+viewOpenTests : Test
+viewOpenTests =
+    describe "view open states"
+        [ test "open select with active index 1" <| \_ ->
+            let
+                ( opened, _ ) = Select.update sampleConfig Select.Toggle (Select.init sampleConfig)
+                ( state, _ ) = Select.update sampleConfig Select.MoveDown opened
+                _ = Select.view sampleConfig sampleViewCfg state
+            in
+            Expect.pass
+        , test "open select with active index at last" <| \_ ->
+            let
+                ( opened, _ ) = Select.update sampleConfig Select.Toggle (Select.init sampleConfig)
+                ( state, _ ) = Select.update sampleConfig Select.MoveLast opened
+                _ = Select.view sampleConfig sampleViewCfg state
+            in
+            Expect.pass
+        , test "select with selected value and open" <| \_ ->
+            let
+                config = { sampleConfig | selected = Just "a" }
+                ( opened, _ ) = Select.update config Select.Toggle (Select.init config)
+                _ = Select.view config sampleViewCfg opened
+            in
+            Expect.pass
+        , test "empty options view" <| \_ ->
+            let
+                config = { sampleConfig | options = [] }
+                _ = Select.view config sampleViewCfg (Select.init config)
+            in
+            Expect.pass
+        , test "SelectActive out of range" <| \_ ->
+            let
+                config = { sampleConfig | options = [] }
+                ( opened, _ ) = Select.update config Select.Toggle (Select.init config)
+                ( state, outMsg ) = Select.update config Select.SelectActive opened
+            in
+            Expect.equal outMsg Nothing
+        ]

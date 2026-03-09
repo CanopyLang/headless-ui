@@ -1,0 +1,86 @@
+module Ui.Internal.Id exposing
+    ( build
+    , trigger, content, title, description
+    , listbox, option, panel, header
+    , tabId, tabPanelId
+    )
+
+{-| Generates stable, unique ARIA IDs from a user-provided base ID.
+ARIA attributes like `aria-controls` and `aria-labelledby` require
+matching element IDs. This module provides a consistent naming scheme
+used across all headless UI components.
+
+# Builder
+@docs build
+
+# Common Suffixes
+@docs trigger, content, title, description
+@docs listbox, option, panel, header
+@docs tabId, tabPanelId
+-}
+
+
+{-| Concatenate a base ID with a suffix, separated by a hyphen. -}
+build : String -> String -> String
+build base suffix =
+    base ++ "-" ++ suffix
+
+
+{-| ID for a trigger element (e.g., button that opens a dialog). -}
+trigger : String -> String
+trigger base =
+    build base "trigger"
+
+
+{-| ID for a content container (e.g., dialog body). -}
+content : String -> String
+content base =
+    build base "content"
+
+
+{-| ID for a title element (e.g., dialog heading). -}
+title : String -> String
+title base =
+    build base "title"
+
+
+{-| ID for a description element. -}
+description : String -> String
+description base =
+    build base "description"
+
+
+{-| ID for a listbox container. -}
+listbox : String -> String
+listbox base =
+    build base "listbox"
+
+
+{-| ID for an option element at a given index. -}
+option : String -> Int -> String
+option base index =
+    build base ("option-" ++ String.fromInt index)
+
+
+{-| ID for a panel element (e.g., accordion section, tab panel). -}
+panel : String -> String -> String
+panel base sectionId =
+    build base (sectionId ++ "-panel")
+
+
+{-| ID for a header element (e.g., accordion section header). -}
+header : String -> String -> String
+header base sectionId =
+    build base (sectionId ++ "-header")
+
+
+{-| ID for a tab element. -}
+tabId : String -> String -> String
+tabId base tabKey =
+    build base (tabKey ++ "-tab")
+
+
+{-| ID for a tab panel element. -}
+tabPanelId : String -> String -> String
+tabPanelId base tabKey =
+    build base (tabKey ++ "-panel")

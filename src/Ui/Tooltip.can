@@ -1,0 +1,172 @@
+module Ui.Tooltip exposing
+    ( State, Msg(..)
+    , Config, ViewConfig, Placement(..)
+    , init, update, view
+    , isVisible
+    )
+
+{-| Accessible tooltip implementing the WAI-ARIA Tooltip pattern.
+
+Shows on hover and focus, hides on blur and Escape. Provides correct
+`role="tooltip"` and `aria-describedby` attributes.
+
+# State
+@docs State, Msg
+
+# Configuration
+@docs Config, ViewConfig, Placement
+
+# TEA
+@docs init, update, view
+
+# Queries
+@docs isVisible
+-}
+
+import Html
+import Html.Attributes as Attr
+import Html.Events as Events
+import Json.Decode as Decode
+import Ui.Internal.Id as Id
+import Ui.Internal.Keys as Keys
+
+
+-- TYPES
+
+
+{-| Opaque component state. Store in your model. -}
+type State
+    = State StateRecord
+
+
+type alias StateRecord =
+    { visible : Bool
+    , configId : String
+    }
+
+
+{-| Opaque internal messages. Delegate to `update`. -}
+type Msg
+    = Show
+    | Hide
+    | EscapePressed
+
+
+{-| Placement of the tooltip relative to the trigger. -}
+type Placement
+    = Top
+    | Bottom
+    | Left
+    | Right
+
+
+{-| Component configuration. -}
+type alias Config =
+    { id : String
+    , placement : Placement
+    }
+
+
+{-| Rendering configuration. -}
+type alias ViewConfig msg =
+    { toMsg : Msg -> msg
+    , trigger : List (Html.Attribute msg) -> Html.Html msg
+    , content : List (Html.Attribute msg) -> Html.Html msg
+    }
+
+
+-- INIT
+
+
+{-| Initialize tooltip state. The tooltip starts hidden. -}
+init : Config -> State
+init config =
+    State
+        { visible = False
+        , configId = config.id
+        }
+
+
+-- UPDATE
+
+
+{-| Process an internal message. Returns updated state. Tooltips have
+no OutMsg since they communicate only visual state. -}
+update : Msg -> State -> State
+update msg (State state) =
+    case msg of
+        Show ->
+            State { state | visible = True }
+
+        Hide ->
+            State { state | visible = False }
+
+        EscapePressed ->
+            State { state | visible = False }
+
+
+-- QUERIES
+
+
+{-| Whether the tooltip is currently visible. -}
+isVisible : State -> Bool
+isVisible (State state) =
+    state.visible
+
+
+-- VIEW
+
+
+{-| Render the tooltip trigger and content with correct ARIA attributes. -}
+view : Config -> ViewConfig msg -> State -> Html.Html msg
+view config viewCfg (State state) =
+    let
+        tooltipId =
+            Id.content config.id
+
+        triggerAttrs =
+            [ Attr.attribute "aria-describedby" tooltipId
+            , Events.onMouseEnter (viewCfg.toMsg Show)
+            , Events.onMouseLeave (viewCfg.toMsg Hide)
+            , Events.onFocus (viewCfg.toMsg Show)
+            , Events.onBlur (viewCfg.toMsg Hide)
+            , escapeHandler viewCfg
+            ]
+
+        contentAttrs =
+            [ Attr.attribute "role" "tooltip"
+            , Attr.id tooltipId
+            , Attr.attribute "data-placement" (placementStr config.placement)
+            , if state.visible then
+                Attr.style "visibility" "visible"
+              else
+                Attr.style "visibility" "hidden"
+            ]
+    in
+    Html.div []
+        [ viewCfg.trigger triggerAttrs
+        , viewCfg.content contentAttrs
+        ]
+
+
+escapeHandler : ViewConfig msg -> Html.Attribute msg
+escapeHandler viewCfg =
+    Events.preventDefaultOn "keydown"
+        (Decode.field "keyCode" Decode.int
+            |> Decode.andThen
+                (\keyCode ->
+                    if keyCode == Keys.escape then
+                        Decode.succeed ( viewCfg.toMsg EscapePressed, True )
+                    else
+                        Decode.fail "Not escape"
+                )
+        )
+
+
+placementStr : Placement -> String
+placementStr placement =
+    case placement of
+        Top -> "top"
+        Bottom -> "bottom"
+        Left -> "left"
+        Right -> "right"

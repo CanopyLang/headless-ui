@@ -1,0 +1,414 @@
+module Ui.Tabs exposing
+    ( State, Msg(..), OutMsg(..)
+    , Orientation(..), ActivationMode(..), Tab
+    , Config, ViewConfig
+    , init, update, view
+    , activeTab, setActiveTab
+    )
+
+{-| Accessible tab panels implementing the WAI-ARIA Tabs pattern.
+
+Provides keyboard navigation (arrow keys cycle between tabs, Home/End
+jump to first/last), correct ARIA roles (`tablist`, `tab`, `tabpanel`),
+and both automatic and manual activation modes.
+
+# State
+@docs State, Msg, OutMsg
+
+# Configuration
+@docs Orientation, ActivationMode, Tab, Config, ViewConfig
+
+# TEA
+@docs init, update, view
+
+# Queries
+@docs activeTab, setActiveTab
+-}
+
+import Html
+import Html.Attributes as Attr
+import Html.Events as Events
+import Json.Decode as Decode
+import Ui.Internal.Id as Id
+import Ui.Internal.Keys as Keys
+
+
+-- TYPES
+
+
+{-| Opaque component state. Store in your model. -}
+type State
+    = State StateRecord
+
+
+type alias StateRecord =
+    { activeTabId : String
+    , focusedTabId : String
+    , visitedTabs : List String
+    }
+
+
+{-| Opaque internal messages. Delegate to `update`. -}
+type Msg
+    = FocusTab String
+    | ActivateTab String
+    | KeyDown String Int
+
+
+{-| Meaningful events communicated to the parent. -}
+type OutMsg
+    = TabChanged String
+
+
+{-| Tab orientation for keyboard navigation direction. -}
+type Orientation
+    = Horizontal
+    | Vertical
+
+
+{-| Whether tabs activate immediately on focus or require Enter/Space. -}
+type ActivationMode
+    = Automatic
+    | Manual
+
+
+{-| Configuration for a single tab. -}
+type alias Tab =
+    { id : String
+    , label : String
+    , disabled : Bool
+    }
+
+
+{-| Component configuration. -}
+type alias Config =
+    { id : String
+    , tabs : List Tab
+    , activeTab : String
+    , orientation : Orientation
+    , activationMode : ActivationMode
+    }
+
+
+{-| Rendering configuration. The parent provides functions that produce
+the actual HTML, receiving ARIA attributes to spread onto elements. -}
+type alias ViewConfig msg =
+    { toMsg : Msg -> msg
+    , tabList : List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg
+    , tab : Tab -> { isActive : Bool } -> List (Html.Attribute msg) -> Html.Html msg
+    , panel : Tab -> { isActive : Bool } -> List (Html.Attribute msg) -> Html.Html msg
+    , panelContent : String -> Html.Html msg
+    }
+
+
+-- INIT
+
+
+{-| Initialize tab state with the given configuration. The `activeTab`
+field from the config determines the initially active tab. -}
+init : Config -> State
+init config =
+    State
+        { activeTabId = config.activeTab
+        , focusedTabId = config.activeTab
+        , visitedTabs = [ config.activeTab ]
+        }
+
+
+-- UPDATE
+
+
+{-| Process an internal message, returning updated state and an
+optional OutMsg when the active tab changes. -}
+update : Msg -> State -> ( State, Maybe OutMsg )
+update msg (State state) =
+    updateHelp msg state
+
+
+updateHelp : Msg -> StateRecord -> ( State, Maybe OutMsg )
+updateHelp msg state =
+    case msg of
+        FocusTab tabKey ->
+            ( State { state | focusedTabId = tabKey }
+            , Nothing
+            )
+
+        ActivateTab tabKey ->
+            if tabKey == state.activeTabId then
+                ( State state, Nothing )
+            else
+                ( State
+                    { state
+                        | activeTabId = tabKey
+                        , focusedTabId = tabKey
+                        , visitedTabs = addVisited tabKey state.visitedTabs
+                    }
+                , Just (TabChanged tabKey)
+                )
+
+        KeyDown currentTabId keyCode ->
+            ( State state, Nothing )
+
+
+addVisited : String -> List String -> List String
+addVisited tabKey visited =
+    if List.member tabKey visited then
+        visited
+    else
+        tabKey :: visited
+
+
+-- QUERIES
+
+
+{-| Get the currently active tab ID. -}
+activeTab : State -> String
+activeTab (State state) =
+    state.activeTabId
+
+
+{-| Programmatically set the active tab. -}
+setActiveTab : String -> State -> State
+setActiveTab tabKey (State state) =
+    State
+        { state
+            | activeTabId = tabKey
+            , focusedTabId = tabKey
+            , visitedTabs = addVisited tabKey state.visitedTabs
+        }
+
+
+-- VIEW
+
+
+{-| Render the tab list and panels with correct ARIA attributes. -}
+view : Config -> ViewConfig msg -> State -> Html.Html msg
+view config viewCfg (State state) =
+    let
+        enabledTabs =
+            List.filter (\t -> not t.disabled) config.tabs
+
+        tabListAttrs =
+            [ Attr.attribute "role" "tablist"
+            , orientationAttr config.orientation
+            , Attr.id config.id
+            ]
+
+        renderedTabs =
+            List.map (viewTab config viewCfg state) config.tabs
+
+        renderedPanels =
+            List.map (viewPanel config viewCfg state) config.tabs
+    in
+    Html.div []
+        [ viewCfg.tabList (List.map (Attr.map viewCfg.toMsg) tabListAttrs) renderedTabs
+        , Html.div [] renderedPanels
+        ]
+
+
+viewTab : Config -> ViewConfig msg -> StateRecord -> Tab -> Html.Html msg
+viewTab config viewCfg state tabItem =
+    let
+        isActive =
+            tabItem.id == state.activeTabId
+
+        isFocused =
+            tabItem.id == state.focusedTabId
+
+        tabIndex =
+            if isActive then 0 else -1
+
+        attrs =
+            [ Attr.attribute "role" "tab"
+            , Attr.id (Id.tabId config.id tabItem.id)
+            , Attr.attribute "aria-selected" (boolStr isActive)
+            , Attr.attribute "aria-controls" (Id.tabPanelId config.id tabItem.id)
+            , Attr.tabindex tabIndex
+            , Attr.attribute "aria-disabled" (boolStr tabItem.disabled)
+            , Events.onClick (viewCfg.toMsg (ActivateTab tabItem.id))
+            , onKeyDownTabs config viewCfg state tabItem
+            ]
+    in
+    viewCfg.tab tabItem { isActive = isActive } attrs
+
+
+viewPanel : Config -> ViewConfig msg -> StateRecord -> Tab -> Html.Html msg
+viewPanel config viewCfg state tabItem =
+    let
+        isActive =
+            tabItem.id == state.activeTabId
+
+        attrs =
+            [ Attr.attribute "role" "tabpanel"
+            , Attr.id (Id.tabPanelId config.id tabItem.id)
+            , Attr.attribute "aria-labelledby" (Id.tabId config.id tabItem.id)
+            , Attr.tabindex 0
+            , if isActive then
+                Attr.style "display" "block"
+              else
+                Attr.style "display" "none"
+            ]
+    in
+    viewCfg.panel tabItem { isActive = isActive } attrs
+
+
+onKeyDownTabs : Config -> ViewConfig msg -> StateRecord -> Tab -> Html.Attribute msg
+onKeyDownTabs config viewCfg state tabItem =
+    let
+        enabledTabs =
+            List.filter (\t -> not t.disabled) config.tabs
+
+        enabledIds =
+            List.map .id enabledTabs
+
+        prevId =
+            findPrev tabItem.id enabledIds
+
+        nextId =
+            findNext tabItem.id enabledIds
+
+        firstId =
+            Maybe.withDefault tabItem.id (List.head enabledIds)
+
+        lastId =
+            Maybe.withDefault tabItem.id (lastElement enabledIds)
+
+        navPrev =
+            case config.orientation of
+                Horizontal -> Keys.arrowLeft
+                Vertical -> Keys.arrowUp
+
+        navNext =
+            case config.orientation of
+                Horizontal -> Keys.arrowRight
+                Vertical -> Keys.arrowDown
+
+        activateOnFocus =
+            case config.activationMode of
+                Automatic -> True
+                Manual -> False
+
+        makeMsg targetId =
+            if activateOnFocus then
+                ActivateTab targetId
+            else
+                FocusTab targetId
+
+        bindings =
+            [ ( navPrev, makeMsg prevId )
+            , ( navNext, makeMsg nextId )
+            , ( Keys.home, makeMsg firstId )
+            , ( Keys.end, makeMsg lastId )
+            , ( Keys.enter, ActivateTab tabItem.id )
+            , ( Keys.space, ActivateTab tabItem.id )
+            ]
+    in
+    preventDefaultOnKeyDown viewCfg.toMsg bindings
+
+
+-- KEYBOARD HELPERS
+
+
+preventDefaultOnKeyDown : (Msg -> msg) -> List ( Int, Msg ) -> Html.Attribute msg
+preventDefaultOnKeyDown toMsg bindings =
+    Events.preventDefaultOn "keydown"
+        (Decode.field "keyCode" Decode.int
+            |> Decode.andThen (matchKeyBinding toMsg bindings)
+        )
+
+
+matchKeyBinding : (Msg -> msg) -> List ( Int, Msg ) -> Int -> Decode.Decoder ( msg, Bool )
+matchKeyBinding toMsg bindings keyCode =
+    matchKeyBindingHelp toMsg bindings keyCode
+
+
+matchKeyBindingHelp : (Msg -> msg) -> List ( Int, Msg ) -> Int -> Decode.Decoder ( msg, Bool )
+matchKeyBindingHelp toMsg bindings keyCode =
+    case bindings of
+        [] ->
+            Decode.fail "No matching key"
+
+        ( code, msg ) :: rest ->
+            if code == keyCode then
+                Decode.succeed ( toMsg msg, True )
+            else
+                matchKeyBindingHelp toMsg rest keyCode
+
+
+-- LIST HELPERS
+
+
+findPrev : String -> List String -> String
+findPrev current ids =
+    findPrevHelp current ids (lastElement ids |> Maybe.withDefault current)
+
+
+findPrevHelp : String -> List String -> String -> String
+findPrevHelp current ids fallback =
+    case ids of
+        [] ->
+            fallback
+
+        [ x ] ->
+            if x == current then fallback else x
+
+        x :: y :: rest ->
+            if y == current then
+                x
+            else
+                findPrevHelp current (y :: rest) fallback
+
+
+findNext : String -> List String -> String
+findNext current ids =
+    findNextHelp current ids
+
+
+findNextHelp : String -> List String -> String
+findNextHelp current ids =
+    case ids of
+        [] ->
+            current
+
+        [ x ] ->
+            if x == current then
+                Maybe.withDefault current (List.head ids)
+            else
+                current
+
+        x :: y :: rest ->
+            if x == current then
+                y
+            else
+                findNextHelp current (y :: rest)
+
+
+lastElement : List a -> Maybe a
+lastElement list =
+    case list of
+        [] ->
+            Nothing
+
+        [ x ] ->
+            Just x
+
+        _ :: rest ->
+            lastElement rest
+
+
+-- HELPERS
+
+
+boolStr : Bool -> String
+boolStr val =
+    if val then "true" else "false"
+
+
+orientationAttr : Orientation -> Html.Attribute msg
+orientationAttr orient =
+    case orient of
+        Horizontal ->
+            Attr.attribute "aria-orientation" "horizontal"
+
+        Vertical ->
+            Attr.attribute "aria-orientation" "vertical"

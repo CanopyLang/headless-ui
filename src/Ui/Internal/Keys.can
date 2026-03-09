@@ -1,0 +1,79 @@
+module Ui.Internal.Keys exposing
+    ( enter, space, escape, tab
+    , arrowUp, arrowDown, arrowLeft, arrowRight
+    , home, end
+    )
+
+{-| Key code constants for keyboard interaction patterns required by
+WAI-ARIA authoring practices. These are used internally by headless UI
+components to implement correct keyboard navigation.
+
+# Activation Keys
+@docs enter, space, escape, tab
+
+# Navigation Keys
+@docs arrowUp, arrowDown, arrowLeft, arrowRight
+
+# Jump Keys
+@docs home, end
+-}
+
+
+{-| Enter key code (13). Used for activation and selection. -}
+enter : Int
+enter =
+    13
+
+
+{-| Space key code (32). Used for activation and toggling. -}
+space : Int
+space =
+    32
+
+
+{-| Escape key code (27). Used for dismissal and cancellation. -}
+escape : Int
+escape =
+    27
+
+
+{-| Tab key code (9). Used for focus management. -}
+tab : Int
+tab =
+    9
+
+
+{-| Arrow Up key code (38). Used for vertical navigation. -}
+arrowUp : Int
+arrowUp =
+    38
+
+
+{-| Arrow Down key code (40). Used for vertical navigation. -}
+arrowDown : Int
+arrowDown =
+    40
+
+
+{-| Arrow Left key code (37). Used for horizontal navigation. -}
+arrowLeft : Int
+arrowLeft =
+    37
+
+
+{-| Arrow Right key code (39). Used for horizontal navigation. -}
+arrowRight : Int
+arrowRight =
+    39
+
+
+{-| Home key code (36). Used to jump to the first item. -}
+home : Int
+home =
+    36
+
+
+{-| End key code (35). Used to jump to the last item. -}
+end : Int
+end =
+    35

@@ -1,0 +1,225 @@
+module Ui.Popover exposing
+    ( State, Msg(..), OutMsg(..)
+    , Placement(..), Config, ViewConfig
+    , init, update, view
+    , open, close, isOpen
+    )
+
+{-| Accessible popover implementing the WAI-ARIA Dialog (non-modal)
+pattern for click-triggered floating content.
+
+Provides correct `role="dialog"`, `aria-expanded`, `aria-controls`,
+and `aria-haspopup` attributes. Supports Escape to close.
+
+# State
+@docs State, Msg, OutMsg
+
+# Configuration
+@docs Placement, Config, ViewConfig
+
+# TEA
+@docs init, update, view
+
+# Controlled Mode
+@docs open, close, isOpen
+-}
+
+import Html
+import Html.Attributes as Attr
+import Html.Events as Events
+import Json.Decode as Decode
+import Ui.Internal.Id as Id
+import Ui.Internal.Keys as Keys
+
+
+-- TYPES
+
+
+{-| Opaque component state. Store in your model. -}
+type State
+    = State StateRecord
+
+
+type alias StateRecord =
+    { isOpen : Bool
+    , configId : String
+    , closeOnEscape : Bool
+    }
+
+
+{-| Opaque internal messages. Delegate to `update`. -}
+type Msg
+    = TogglePopover
+    | ClosePopover
+    | EscapePressed
+
+
+{-| Meaningful events communicated to the parent. -}
+type OutMsg
+    = Opened
+    | Closed
+
+
+{-| Placement of the popover relative to the trigger. -}
+type Placement
+    = Top
+    | TopStart
+    | TopEnd
+    | Bottom
+    | BottomStart
+    | BottomEnd
+    | Left
+    | LeftStart
+    | LeftEnd
+    | Right
+    | RightStart
+    | RightEnd
+
+
+{-| Component configuration. -}
+type alias Config =
+    { id : String
+    , placement : Placement
+    , closeOnEscape : Bool
+    }
+
+
+{-| Rendering configuration. -}
+type alias ViewConfig msg =
+    { toMsg : Msg -> msg
+    , trigger : List (Html.Attribute msg) -> Html.Html msg
+    , content : List (Html.Attribute msg) -> Html.Html msg
+    }
+
+
+-- INIT
+
+
+{-| Initialize popover state. The popover starts closed. -}
+init : Config -> State
+init config =
+    State
+        { isOpen = False
+        , configId = config.id
+        , closeOnEscape = config.closeOnEscape
+        }
+
+
+-- UPDATE
+
+
+{-| Process an internal message. Returns updated state and an optional
+OutMsg when the popover opens or closes. -}
+update : Msg -> State -> ( State, Maybe OutMsg )
+update msg (State state) =
+    case msg of
+        TogglePopover ->
+            if state.isOpen then
+                ( State { state | isOpen = False }, Just Closed )
+            else
+                ( State { state | isOpen = True }, Just Opened )
+
+        ClosePopover ->
+            if state.isOpen then
+                ( State { state | isOpen = False }, Just Closed )
+            else
+                ( State state, Nothing )
+
+        EscapePressed ->
+            if state.closeOnEscape && state.isOpen then
+                ( State { state | isOpen = False }, Just Closed )
+            else
+                ( State state, Nothing )
+
+
+-- CONTROLLED MODE
+
+
+{-| Programmatically open the popover. -}
+open : State -> State
+open (State state) =
+    State { state | isOpen = True }
+
+
+{-| Programmatically close the popover. -}
+close : State -> State
+close (State state) =
+    State { state | isOpen = False }
+
+
+{-| Query whether the popover is currently open. -}
+isOpen : State -> Bool
+isOpen (State state) =
+    state.isOpen
+
+
+-- VIEW
+
+
+{-| Render the popover trigger and content with correct ARIA attributes. -}
+view : Config -> ViewConfig msg -> State -> Html.Html msg
+view config viewCfg (State state) =
+    let
+        triggerAttrs =
+            [ Attr.attribute "aria-haspopup" "dialog"
+            , Attr.attribute "aria-expanded" (boolStr state.isOpen)
+            , Attr.attribute "aria-controls" (Id.content config.id)
+            , Attr.id (Id.trigger config.id)
+            , Events.onClick (viewCfg.toMsg TogglePopover)
+            ]
+
+        contentAttrs =
+            [ Attr.attribute "role" "dialog"
+            , Attr.id (Id.content config.id)
+            , Attr.attribute "aria-labelledby" (Id.trigger config.id)
+            , Attr.attribute "data-placement" (placementStr config.placement)
+            , if state.isOpen then
+                Attr.style "display" "block"
+              else
+                Attr.style "display" "none"
+            , escapeHandler viewCfg state
+            ]
+    in
+    Html.div []
+        [ viewCfg.trigger triggerAttrs
+        , viewCfg.content contentAttrs
+        ]
+
+
+escapeHandler : ViewConfig msg -> StateRecord -> Html.Attribute msg
+escapeHandler viewCfg state =
+    if state.closeOnEscape then
+        Events.preventDefaultOn "keydown"
+            (Decode.field "keyCode" Decode.int
+                |> Decode.andThen
+                    (\keyCode ->
+                        if keyCode == Keys.escape then
+                            Decode.succeed ( viewCfg.toMsg EscapePressed, True )
+                        else
+                            Decode.fail "Not escape"
+                    )
+            )
+    else
+        Attr.class ""
+
+
+placementStr : Placement -> String
+placementStr placement =
+    case placement of
+        Top -> "top"
+        TopStart -> "top-start"
+        TopEnd -> "top-end"
+        Bottom -> "bottom"
+        BottomStart -> "bottom-start"
+        BottomEnd -> "bottom-end"
+        Left -> "left"
+        LeftStart -> "left-start"
+        LeftEnd -> "left-end"
+        Right -> "right"
+        RightStart -> "right-start"
+        RightEnd -> "right-end"
+
+
+boolStr : Bool -> String
+boolStr val =
+    if val then "true" else "false"

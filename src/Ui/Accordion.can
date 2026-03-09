@@ -1,0 +1,387 @@
+module Ui.Accordion exposing
+    ( State, Msg(..), OutMsg(..)
+    , Section, CollapseMode(..)
+    , Config, ViewConfig
+    , init, update, view
+    , expandedSections, expand, collapse, toggle
+    )
+
+{-| Accessible accordion implementing the WAI-ARIA Accordion pattern.
+
+Vertically stacked expandable sections with keyboard navigation (arrow
+keys move between headers, Home/End jump, Enter/Space toggle). Supports
+single-open and multi-open collapse modes.
+
+# State
+@docs State, Msg, OutMsg
+
+# Configuration
+@docs Section, CollapseMode, Config, ViewConfig
+
+# TEA
+@docs init, update, view
+
+# Queries and Manipulation
+@docs expandedSections, expand, collapse, toggle
+-}
+
+import Html
+import Html.Attributes as Attr
+import Html.Events as Events
+import Json.Decode as Decode
+import Ui.Internal.Id as Id
+import Ui.Internal.Keys as Keys
+
+
+-- TYPES
+
+
+{-| Opaque component state. Store in your model. -}
+type State
+    = State StateRecord
+
+
+type alias StateRecord =
+    { expanded : List String
+    , focusedSection : String
+    , collapseMode : CollapseMode
+    }
+
+
+{-| Opaque internal messages. Delegate to `update`. -}
+type Msg
+    = ToggleSection String
+    | FocusSection String
+    | KeyOnHeader String Int
+
+
+{-| Meaningful events communicated to the parent. -}
+type OutMsg
+    = SectionToggled String Bool
+
+
+{-| Configuration for a single section. -}
+type alias Section =
+    { id : String
+    , disabled : Bool
+    }
+
+
+{-| Controls whether one or many sections can be open simultaneously. -}
+type CollapseMode
+    = Single
+    | Multiple
+
+
+{-| Component configuration. -}
+type alias Config =
+    { id : String
+    , sections : List Section
+    , expanded : List String
+    , collapseMode : CollapseMode
+    }
+
+
+{-| Rendering configuration. -}
+type alias ViewConfig msg =
+    { toMsg : Msg -> msg
+    , container : List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg
+    , section :
+        Section
+        -> { isExpanded : Bool }
+        -> { header : List (Html.Attribute msg) -> Html.Html msg
+           , panel : List (Html.Attribute msg) -> Html.Html msg
+           }
+        -> Html.Html msg
+    , headerContent : String -> Html.Html msg
+    , panelContent : String -> Html.Html msg
+    }
+
+
+-- INIT
+
+
+{-| Initialize accordion state. The `expanded` list from the config
+determines which sections start expanded. -}
+init : Config -> State
+init config =
+    let
+        firstSection =
+            List.head config.sections
+                |> Maybe.map .id
+                |> Maybe.withDefault ""
+    in
+    State
+        { expanded = config.expanded
+        , focusedSection = firstSection
+        , collapseMode = config.collapseMode
+        }
+
+
+-- UPDATE
+
+
+{-| Process an internal message. Returns updated state and an optional
+OutMsg when a section's expanded state changes. -}
+update : Msg -> State -> ( State, Maybe OutMsg )
+update msg (State state) =
+    case msg of
+        ToggleSection sectionId ->
+            toggleSection sectionId state
+
+        FocusSection sectionId ->
+            ( State { state | focusedSection = sectionId }, Nothing )
+
+        KeyOnHeader _ _ ->
+            ( State state, Nothing )
+
+
+toggleSection : String -> StateRecord -> ( State, Maybe OutMsg )
+toggleSection sectionId state =
+    let
+        isCurrentlyExpanded =
+            List.member sectionId state.expanded
+
+        newExpanded =
+            if isCurrentlyExpanded then
+                List.filter (\s -> s /= sectionId) state.expanded
+            else
+                case state.collapseMode of
+                    Single ->
+                        [ sectionId ]
+
+                    Multiple ->
+                        sectionId :: state.expanded
+
+        nowOpen =
+            not isCurrentlyExpanded
+    in
+    ( State { state | expanded = newExpanded }
+    , Just (SectionToggled sectionId nowOpen)
+    )
+
+
+-- QUERIES
+
+
+{-| Get the list of currently expanded section IDs. -}
+expandedSections : State -> List String
+expandedSections (State state) =
+    state.expanded
+
+
+{-| Programmatically expand a section. In Single mode, this collapses
+other sections. -}
+expand : String -> State -> State
+expand sectionId (State state) =
+    case state.collapseMode of
+        Single ->
+            State { state | expanded = [ sectionId ] }
+
+        Multiple ->
+            if List.member sectionId state.expanded then
+                State state
+            else
+                State { state | expanded = sectionId :: state.expanded }
+
+
+{-| Programmatically collapse a section. -}
+collapse : String -> State -> State
+collapse sectionId (State state) =
+    State { state | expanded = List.filter (\s -> s /= sectionId) state.expanded }
+
+
+{-| Toggle a section's expanded state. -}
+toggle : String -> State -> State
+toggle sectionId (State state) =
+    if List.member sectionId state.expanded then
+        collapse sectionId (State state)
+    else
+        expand sectionId (State state)
+
+
+-- VIEW
+
+
+{-| Render the accordion with correct ARIA attributes. -}
+view : Config -> ViewConfig msg -> State -> Html.Html msg
+view config viewCfg (State state) =
+    let
+        containerAttrs =
+            [ Attr.id config.id ]
+
+        renderedSections =
+            List.map (viewSection config viewCfg state) config.sections
+    in
+    viewCfg.container containerAttrs renderedSections
+
+
+viewSection : Config -> ViewConfig msg -> StateRecord -> Section -> Html.Html msg
+viewSection config viewCfg state section =
+    let
+        isExpanded =
+            List.member section.id state.expanded
+
+        headerView attrs =
+            viewHeader config viewCfg state section isExpanded attrs
+
+        panelView attrs =
+            viewPanelContent config viewCfg section isExpanded attrs
+    in
+    viewCfg.section section { isExpanded = isExpanded }
+        { header = headerView
+        , panel = panelView
+        }
+
+
+viewHeader : Config -> ViewConfig msg -> StateRecord -> Section -> Bool -> List (Html.Attribute msg) -> Html.Html msg
+viewHeader config viewCfg state section isExpanded extraAttrs =
+    let
+        enabledSections =
+            List.filter (\s -> not s.disabled) config.sections
+
+        enabledIds =
+            List.map .id enabledSections
+
+        prevId =
+            findPrev section.id enabledIds
+
+        nextId =
+            findNext section.id enabledIds
+
+        firstId =
+            Maybe.withDefault section.id (List.head enabledIds)
+
+        lastId =
+            Maybe.withDefault section.id (lastElement enabledIds)
+
+        attrs =
+            [ Attr.id (Id.header config.id section.id)
+            , Attr.attribute "role" "button"
+            , Attr.attribute "aria-expanded" (boolStr isExpanded)
+            , Attr.attribute "aria-controls" (Id.panel config.id section.id)
+            , Attr.attribute "aria-disabled" (boolStr section.disabled)
+            , Attr.tabindex (if section.id == state.focusedSection then 0 else -1)
+            , if section.disabled then
+                Attr.class ""
+              else
+                Events.onClick (viewCfg.toMsg (ToggleSection section.id))
+            , preventDefaultOnKeyDown viewCfg.toMsg
+                [ ( Keys.enter, ToggleSection section.id )
+                , ( Keys.space, ToggleSection section.id )
+                , ( Keys.arrowDown, FocusSection nextId )
+                , ( Keys.arrowUp, FocusSection prevId )
+                , ( Keys.home, FocusSection firstId )
+                , ( Keys.end, FocusSection lastId )
+                ]
+            ]
+    in
+    Html.button (attrs ++ extraAttrs)
+        [ viewCfg.headerContent section.id ]
+
+
+viewPanelContent : Config -> ViewConfig msg -> Section -> Bool -> List (Html.Attribute msg) -> Html.Html msg
+viewPanelContent config viewCfg section isExpanded extraAttrs =
+    let
+        attrs =
+            [ Attr.id (Id.panel config.id section.id)
+            , Attr.attribute "role" "region"
+            , Attr.attribute "aria-labelledby" (Id.header config.id section.id)
+            , if isExpanded then
+                Attr.style "display" "block"
+              else
+                Attr.style "display" "none"
+            ]
+    in
+    Html.div (attrs ++ extraAttrs)
+        [ viewCfg.panelContent section.id ]
+
+
+-- KEYBOARD HELPERS
+
+
+preventDefaultOnKeyDown : (Msg -> msg) -> List ( Int, Msg ) -> Html.Attribute msg
+preventDefaultOnKeyDown toMsg bindings =
+    Events.preventDefaultOn "keydown"
+        (Decode.field "keyCode" Decode.int
+            |> Decode.andThen (matchKeyBinding toMsg bindings)
+        )
+
+
+matchKeyBinding : (Msg -> msg) -> List ( Int, Msg ) -> Int -> Decode.Decoder ( msg, Bool )
+matchKeyBinding toMsg bindings keyCode =
+    case bindings of
+        [] ->
+            Decode.fail "No matching key"
+
+        ( code, msg ) :: rest ->
+            if code == keyCode then
+                Decode.succeed ( toMsg msg, True )
+            else
+                matchKeyBinding toMsg rest keyCode
+
+
+-- LIST HELPERS
+
+
+findPrev : String -> List String -> String
+findPrev current ids =
+    findPrevHelp current ids (lastElement ids |> Maybe.withDefault current)
+
+
+findPrevHelp : String -> List String -> String -> String
+findPrevHelp current ids fallback =
+    case ids of
+        [] ->
+            fallback
+
+        [ x ] ->
+            if x == current then fallback else x
+
+        x :: y :: rest ->
+            if y == current then
+                x
+            else
+                findPrevHelp current (y :: rest) fallback
+
+
+findNext : String -> List String -> String
+findNext current ids =
+    findNextHelp current ids
+
+
+findNextHelp : String -> List String -> String
+findNextHelp current ids =
+    case ids of
+        [] ->
+            current
+
+        [ x ] ->
+            if x == current then
+                Maybe.withDefault current (List.head ids)
+            else
+                current
+
+        x :: y :: rest ->
+            if x == current then
+                y
+            else
+                findNextHelp current (y :: rest)
+
+
+lastElement : List a -> Maybe a
+lastElement list =
+    case list of
+        [] ->
+            Nothing
+
+        [ x ] ->
+            Just x
+
+        _ :: rest ->
+            lastElement rest
+
+
+boolStr : Bool -> String
+boolStr val =
+    if val then "true" else "false"

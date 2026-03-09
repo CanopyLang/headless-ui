@@ -1,0 +1,376 @@
+module Ui.Select exposing
+    ( State, Msg(..), OutMsg(..)
+    , Option, Config, ViewConfig
+    , init, update, view
+    , isOpen, activeOption
+    )
+
+{-| Accessible single-select dropdown implementing the WAI-ARIA
+Listbox pattern.
+
+Provides keyboard navigation (arrow keys, Home/End, typeahead),
+correct ARIA roles (`listbox`, `option`), and `aria-activedescendant`
+tracking.
+
+# State
+@docs State, Msg, OutMsg
+
+# Configuration
+@docs Option, Config, ViewConfig
+
+# TEA
+@docs init, update, view
+
+# Queries
+@docs isOpen, activeOption
+-}
+
+import Html
+import Html.Attributes as Attr
+import Html.Events as Events
+import Json.Decode as Decode
+import Ui.Internal.Id as Id
+import Ui.Internal.Keys as Keys
+
+
+-- TYPES
+
+
+{-| Opaque component state. Store in your model. -}
+type State
+    = State StateRecord
+
+
+type alias StateRecord =
+    { isOpen : Bool
+    , activeIndex : Int
+    , typeahead : String
+    }
+
+
+{-| Opaque internal messages. Delegate to `update`. -}
+type Msg
+    = Toggle
+    | OpenList
+    | CloseList
+    | SetActive Int
+    | SelectActive
+    | MoveUp
+    | MoveDown
+    | MoveFirst
+    | MoveLast
+    | TypeChar String
+
+
+{-| Meaningful events communicated to the parent. -}
+type OutMsg value
+    = Selected value
+    | Opened
+    | Closed
+
+
+{-| Configuration for a single selectable option. -}
+type alias Option value =
+    { value : value
+    , label : String
+    , disabled : Bool
+    }
+
+
+{-| Component configuration. -}
+type alias Config value =
+    { id : String
+    , options : List (Option value)
+    , selected : Maybe value
+    , placeholder : String
+    , disabled : Bool
+    , toLabel : value -> String
+    }
+
+
+{-| Rendering configuration. -}
+type alias ViewConfig value msg =
+    { toMsg : Msg -> msg
+    , trigger :
+        { isOpen : Bool, selectedLabel : Maybe String }
+        -> List (Html.Attribute msg)
+        -> Html.Html msg
+    , option :
+        Option value
+        -> { isSelected : Bool, isActive : Bool }
+        -> List (Html.Attribute msg)
+        -> Html.Html msg
+    , listbox :
+        List (Html.Attribute msg)
+        -> List (Html.Html msg)
+        -> Html.Html msg
+    }
+
+
+-- INIT
+
+
+{-| Initialize select state with the listbox closed. -}
+init : Config value -> State
+init _ =
+    State
+        { isOpen = False
+        , activeIndex = 0
+        , typeahead = ""
+        }
+
+
+-- UPDATE
+
+
+{-| Process an internal message. Returns updated state and an optional
+OutMsg for meaningful events (selection, open, close). -}
+update : Config value -> Msg -> State -> ( State, Maybe (OutMsg value) )
+update config msg (State state) =
+    let
+        enabledOptions =
+            config.options
+
+        optionCount =
+            List.length enabledOptions
+    in
+    case msg of
+        Toggle ->
+            if state.isOpen then
+                ( State { state | isOpen = False }, Just Closed )
+            else
+                ( State { state | isOpen = True, activeIndex = 0 }, Just Opened )
+
+        OpenList ->
+            if state.isOpen then
+                ( State state, Nothing )
+            else
+                ( State { state | isOpen = True, activeIndex = 0 }, Just Opened )
+
+        CloseList ->
+            if state.isOpen then
+                ( State { state | isOpen = False }, Just Closed )
+            else
+                ( State state, Nothing )
+
+        SetActive idx ->
+            ( State { state | activeIndex = idx }, Nothing )
+
+        SelectActive ->
+            selectByIndex config state
+
+        MoveUp ->
+            let
+                newIndex =
+                    if state.activeIndex <= 0 then
+                        optionCount - 1
+                    else
+                        state.activeIndex - 1
+            in
+            ( State { state | activeIndex = newIndex, isOpen = True }, Nothing )
+
+        MoveDown ->
+            let
+                newIndex =
+                    if state.activeIndex >= optionCount - 1 then
+                        0
+                    else
+                        state.activeIndex + 1
+            in
+            ( State { state | activeIndex = newIndex, isOpen = True }, Nothing )
+
+        MoveFirst ->
+            ( State { state | activeIndex = 0 }, Nothing )
+
+        MoveLast ->
+            ( State { state | activeIndex = optionCount - 1 }, Nothing )
+
+        TypeChar char ->
+            let
+                query =
+                    String.toLower (state.typeahead ++ char)
+
+                matchIndex =
+                    findTypeaheadMatch query config.options 0
+            in
+            case matchIndex of
+                Just idx ->
+                    ( State { state | typeahead = query, activeIndex = idx }, Nothing )
+
+                Nothing ->
+                    ( State { state | typeahead = query }, Nothing )
+
+
+selectByIndex : Config value -> StateRecord -> ( State, Maybe (OutMsg value) )
+selectByIndex config state =
+    case getAt state.activeIndex config.options of
+        Just opt ->
+            if opt.disabled then
+                ( State state, Nothing )
+            else
+                ( State { state | isOpen = False }
+                , Just (Selected opt.value)
+                )
+
+        Nothing ->
+            ( State state, Nothing )
+
+
+findTypeaheadMatch : String -> List (Option value) -> Int -> Maybe Int
+findTypeaheadMatch query options index =
+    case options of
+        [] ->
+            Nothing
+
+        opt :: rest ->
+            if String.startsWith query (String.toLower opt.label) then
+                Just index
+            else
+                findTypeaheadMatch query rest (index + 1)
+
+
+-- QUERIES
+
+
+{-| Whether the listbox is currently open. -}
+isOpen : State -> Bool
+isOpen (State state) =
+    state.isOpen
+
+
+{-| Index of the currently active (focused) option, if any. -}
+activeOption : State -> Maybe Int
+activeOption (State state) =
+    if state.isOpen then
+        Just state.activeIndex
+    else
+        Nothing
+
+
+-- VIEW
+
+
+{-| Render the select trigger and listbox with correct ARIA attributes. -}
+view : Config value -> ViewConfig value msg -> State -> Html.Html msg
+view config viewCfg (State state) =
+    let
+        selectedLabel =
+            config.selected
+                |> Maybe.map config.toLabel
+
+        triggerState =
+            { isOpen = state.isOpen
+            , selectedLabel = selectedLabel
+            }
+
+        triggerAttrs =
+            [ Attr.attribute "aria-haspopup" "listbox"
+            , Attr.attribute "aria-expanded" (boolStr state.isOpen)
+            , Attr.attribute "aria-controls" (Id.listbox config.id)
+            , Attr.attribute "aria-disabled" (boolStr config.disabled)
+            , Attr.id (Id.trigger config.id)
+            , Events.onClick (viewCfg.toMsg Toggle)
+            , selectKeyDown viewCfg
+            ]
+
+        activeDescAttr =
+            if state.isOpen then
+                [ Attr.attribute "aria-activedescendant"
+                    (Id.option config.id state.activeIndex)
+                ]
+            else
+                []
+
+        listboxAttrs =
+            [ Attr.attribute "role" "listbox"
+            , Attr.id (Id.listbox config.id)
+            , Attr.attribute "aria-labelledby" (Id.trigger config.id)
+            , Attr.tabindex -1
+            , if state.isOpen then
+                Attr.style "display" "block"
+              else
+                Attr.style "display" "none"
+            ]
+
+        renderedOptions =
+            List.indexedMap (viewOption config viewCfg state) config.options
+    in
+    Html.div []
+        [ viewCfg.trigger triggerState (triggerAttrs ++ activeDescAttr)
+        , viewCfg.listbox listboxAttrs renderedOptions
+        ]
+
+
+viewOption : Config value -> ViewConfig value msg -> StateRecord -> Int -> Option value -> Html.Html msg
+viewOption config viewCfg state index opt =
+    let
+        optIsSelected =
+            case config.selected of
+                Just sel ->
+                    config.toLabel sel == config.toLabel opt.value
+
+                Nothing ->
+                    False
+
+        optIsActive =
+            state.isOpen && index == state.activeIndex
+
+        optAttrs =
+            [ Attr.attribute "role" "option"
+            , Attr.id (Id.option config.id index)
+            , Attr.attribute "aria-selected" (boolStr optIsSelected)
+            , Attr.attribute "aria-disabled" (boolStr opt.disabled)
+            , Events.onClick (viewCfg.toMsg SelectActive)
+            , Events.onMouseEnter (viewCfg.toMsg (SetActive index))
+            ]
+    in
+    viewCfg.option opt { isSelected = optIsSelected, isActive = optIsActive } optAttrs
+
+
+selectKeyDown : ViewConfig value msg -> Html.Attribute msg
+selectKeyDown viewCfg =
+    Events.preventDefaultOn "keydown"
+        (Decode.field "keyCode" Decode.int
+            |> Decode.andThen (matchSelectKey viewCfg)
+        )
+
+
+matchSelectKey : ViewConfig value msg -> Int -> Decode.Decoder ( msg, Bool )
+matchSelectKey viewCfg keyCode =
+    if keyCode == Keys.arrowDown then
+        Decode.succeed ( viewCfg.toMsg MoveDown, True )
+    else if keyCode == Keys.arrowUp then
+        Decode.succeed ( viewCfg.toMsg MoveUp, True )
+    else if keyCode == Keys.enter then
+        Decode.succeed ( viewCfg.toMsg SelectActive, True )
+    else if keyCode == Keys.space then
+        Decode.succeed ( viewCfg.toMsg Toggle, True )
+    else if keyCode == Keys.escape then
+        Decode.succeed ( viewCfg.toMsg CloseList, True )
+    else if keyCode == Keys.home then
+        Decode.succeed ( viewCfg.toMsg MoveFirst, True )
+    else if keyCode == Keys.end then
+        Decode.succeed ( viewCfg.toMsg MoveLast, True )
+    else
+        Decode.fail "Not a select key"
+
+
+-- HELPERS
+
+
+getAt : Int -> List a -> Maybe a
+getAt index list =
+    case list of
+        [] ->
+            Nothing
+
+        x :: rest ->
+            if index == 0 then
+                Just x
+            else
+                getAt (index - 1) rest
+
+
+boolStr : Bool -> String
+boolStr val =
+    if val then "true" else "false"

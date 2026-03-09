@@ -1,0 +1,285 @@
+module Ui.Dialog exposing
+    ( State, Msg(..), OutMsg(..)
+    , Config, ViewConfig
+    , init, update, view
+    , open, close, isOpen
+    )
+
+{-| Accessible modal and non-modal dialog implementing the WAI-ARIA
+Dialog pattern.
+
+Provides correct `role="dialog"`, `aria-modal`, `aria-labelledby`,
+and `aria-describedby` attributes. Supports Escape to close and
+overlay click dismissal.
+
+# State
+@docs State, Msg, OutMsg
+
+# Configuration
+@docs Config, ViewConfig
+
+# TEA
+@docs init, update, view
+
+# Controlled Mode
+@docs open, close, isOpen
+-}
+
+import Html
+import Html.Attributes as Attr
+import Html.Events as Events
+import Json.Decode as Decode
+import Ui.Internal.Id as Id
+import Ui.Internal.Keys as Keys
+
+
+-- TYPES
+
+
+{-| Opaque component state. Store in your model. -}
+type State
+    = State StateRecord
+
+
+type alias StateRecord =
+    { isOpen : Bool
+    , config : ConfigRecord
+    }
+
+
+type alias ConfigRecord =
+    { id : String
+    , modal : Bool
+    , closeOnOverlayClick : Bool
+    , closeOnEscape : Bool
+    }
+
+
+{-| Opaque internal messages. Delegate to `update`. -}
+type Msg
+    = Open
+    | Close
+    | OverlayClicked
+    | EscapePressed
+
+
+{-| Meaningful events communicated to the parent when the dialog closes. -}
+type OutMsg
+    = Closed
+
+
+{-| Component configuration. -}
+type alias Config =
+    { id : String
+    , modal : Bool
+    , closeOnOverlayClick : Bool
+    , closeOnEscape : Bool
+    }
+
+
+{-| Rendering configuration. The parent provides functions that produce
+the actual HTML, receiving ARIA attributes to spread onto elements. -}
+type alias ViewConfig msg =
+    { toMsg : Msg -> msg
+    , trigger : List (Html.Attribute msg) -> Html.Html msg
+    , overlay : Maybe (List (Html.Attribute msg) -> Html.Html msg)
+    , content : List (Html.Attribute msg) -> Html.Html msg
+    , title : List (Html.Attribute msg) -> Html.Html msg
+    , description : Maybe (List (Html.Attribute msg) -> Html.Html msg)
+    , closeButton : Maybe (List (Html.Attribute msg) -> Html.Html msg)
+    }
+
+
+-- INIT
+
+
+{-| Initialize dialog state. The dialog starts closed. -}
+init : Config -> State
+init config =
+    State
+        { isOpen = False
+        , config =
+            { id = config.id
+            , modal = config.modal
+            , closeOnOverlayClick = config.closeOnOverlayClick
+            , closeOnEscape = config.closeOnEscape
+            }
+        }
+
+
+-- UPDATE
+
+
+{-| Process an internal message. Returns updated state and an optional
+OutMsg when the dialog closes. -}
+update : Msg -> State -> ( State, Maybe OutMsg )
+update msg (State state) =
+    case msg of
+        Open ->
+            ( State { state | isOpen = True }, Nothing )
+
+        Close ->
+            ( State { state | isOpen = False }, Just Closed )
+
+        OverlayClicked ->
+            if state.config.closeOnOverlayClick then
+                ( State { state | isOpen = False }, Just Closed )
+            else
+                ( State state, Nothing )
+
+        EscapePressed ->
+            if state.config.closeOnEscape then
+                ( State { state | isOpen = False }, Just Closed )
+            else
+                ( State state, Nothing )
+
+
+-- CONTROLLED MODE
+
+
+{-| Programmatically open the dialog. -}
+open : State -> State
+open (State state) =
+    State { state | isOpen = True }
+
+
+{-| Programmatically close the dialog. -}
+close : State -> State
+close (State state) =
+    State { state | isOpen = False }
+
+
+{-| Query whether the dialog is currently open. -}
+isOpen : State -> Bool
+isOpen (State state) =
+    state.isOpen
+
+
+-- VIEW
+
+
+{-| Render the dialog trigger, overlay, and content with correct ARIA
+attributes. When closed, only the trigger is rendered. -}
+view : ViewConfig msg -> State -> Html.Html msg
+view viewCfg (State state) =
+    let
+        triggerAttrs =
+            [ Events.onClick (viewCfg.toMsg Open)
+            , Attr.attribute "aria-haspopup" "dialog"
+            , Attr.attribute "aria-expanded" (boolStr state.isOpen)
+            , Attr.attribute "aria-controls" (Id.content state.config.id)
+            , Attr.id (Id.trigger state.config.id)
+            ]
+
+        triggerHtml =
+            viewCfg.trigger triggerAttrs
+
+        dialogHtml =
+            if state.isOpen then
+                viewOpenDialog viewCfg state
+            else
+                Html.text ""
+    in
+    Html.div []
+        [ triggerHtml
+        , dialogHtml
+        ]
+
+
+viewOpenDialog : ViewConfig msg -> StateRecord -> Html.Html msg
+viewOpenDialog viewCfg state =
+    let
+        overlayHtml =
+            viewOverlay viewCfg state
+
+        dialogAttrs =
+            [ Attr.attribute "role" "dialog"
+            , Attr.attribute "aria-modal" (boolStr state.config.modal)
+            , Attr.attribute "aria-labelledby" (Id.title state.config.id)
+            , Attr.id (Id.content state.config.id)
+            , onEscapeKey viewCfg state
+            ]
+
+        descAttrs =
+            case viewCfg.description of
+                Just _ ->
+                    [ Attr.attribute "aria-describedby" (Id.description state.config.id) ]
+
+                Nothing ->
+                    []
+
+        titleAttrs =
+            [ Attr.id (Id.title state.config.id) ]
+
+        descriptionAttrs =
+            [ Attr.id (Id.description state.config.id) ]
+
+        closeAttrs =
+            [ Events.onClick (viewCfg.toMsg Close)
+            , Attr.attribute "aria-label" "Close"
+            ]
+
+        titleHtml =
+            viewCfg.title titleAttrs
+
+        descriptionHtml =
+            case viewCfg.description of
+                Just descFn ->
+                    descFn descriptionAttrs
+
+                Nothing ->
+                    Html.text ""
+
+        closeHtml =
+            case viewCfg.closeButton of
+                Just closeFn ->
+                    closeFn closeAttrs
+
+                Nothing ->
+                    Html.text ""
+
+        contentAttrs =
+            dialogAttrs ++ descAttrs
+    in
+    Html.div []
+        [ overlayHtml
+        , viewCfg.content contentAttrs
+        ]
+
+
+viewOverlay : ViewConfig msg -> StateRecord -> Html.Html msg
+viewOverlay viewCfg state =
+    case viewCfg.overlay of
+        Just overlayFn ->
+            let
+                overlayAttrs =
+                    [ Events.onClick (viewCfg.toMsg OverlayClicked)
+                    , Attr.attribute "aria-hidden" "true"
+                    ]
+            in
+            overlayFn overlayAttrs
+
+        Nothing ->
+            Html.text ""
+
+
+onEscapeKey : ViewConfig msg -> StateRecord -> Html.Attribute msg
+onEscapeKey viewCfg state =
+    if state.config.closeOnEscape then
+        Events.preventDefaultOn "keydown"
+            (Decode.field "keyCode" Decode.int
+                |> Decode.andThen
+                    (\keyCode ->
+                        if keyCode == Keys.escape then
+                            Decode.succeed ( viewCfg.toMsg EscapePressed, True )
+                        else
+                            Decode.fail "Not escape"
+                    )
+            )
+    else
+        Attr.class ""
+
+
+boolStr : Bool -> String
+boolStr val =
+    if val then "true" else "false"

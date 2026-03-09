@@ -1,0 +1,189 @@
+module Test.Tabs exposing (main)
+
+import Ui.Tabs as Tabs
+import Html
+import Test exposing (Test, describe, test)
+import Expect
+
+
+main : Test
+main =
+    describe "Ui.Tabs"
+        [ initTests
+        , updateTests
+        , queryTests
+        , setActiveTabTests
+        , viewTests
+        ]
+
+
+sampleConfig : Tabs.Config
+sampleConfig =
+    { id = "test-tabs"
+    , tabs =
+        [ { id = "tab1", label = "Tab One", disabled = False }
+        , { id = "tab2", label = "Tab Two", disabled = False }
+        , { id = "tab3", label = "Tab Three", disabled = True }
+        ]
+    , activeTab = "tab1"
+    , orientation = Tabs.Horizontal
+    , activationMode = Tabs.Automatic
+    }
+
+
+initTests : Test
+initTests =
+    describe "init"
+        [ test "sets active tab from config" <| \_ ->
+            Expect.equal (Tabs.activeTab (Tabs.init sampleConfig)) "tab1"
+        , test "initializes with second tab active" <| \_ ->
+            let
+                config = { sampleConfig | activeTab = "tab2" }
+            in
+            Expect.equal (Tabs.activeTab (Tabs.init config)) "tab2"
+        , test "vertical orientation init" <| \_ ->
+            let
+                config = { sampleConfig | orientation = Tabs.Vertical }
+            in
+            Expect.equal (Tabs.activeTab (Tabs.init config)) "tab1"
+        , test "manual activation mode init" <| \_ ->
+            let
+                config = { sampleConfig | activationMode = Tabs.Manual }
+            in
+            Expect.equal (Tabs.activeTab (Tabs.init config)) "tab1"
+        ]
+
+
+updateTests : Test
+updateTests =
+    describe "update"
+        [ test "FocusTab changes focused tab (no OutMsg)" <| \_ ->
+            let
+                state = Tabs.init sampleConfig
+                ( newState, outMsg ) = Tabs.update (Tabs.FocusTab "tab2") state
+            in
+            Expect.equal outMsg Nothing
+        , test "ActivateTab changes active tab" <| \_ ->
+            let
+                state = Tabs.init sampleConfig
+                ( newState, _ ) = Tabs.update (Tabs.ActivateTab "tab2") state
+            in
+            Expect.equal (Tabs.activeTab newState) "tab2"
+        , test "ActivateTab produces TabChanged OutMsg" <| \_ ->
+            let
+                state = Tabs.init sampleConfig
+                ( _, outMsg ) = Tabs.update (Tabs.ActivateTab "tab2") state
+            in
+            Expect.equal outMsg (Just (Tabs.TabChanged "tab2"))
+        , test "ActivateTab to same tab produces Nothing" <| \_ ->
+            let
+                state = Tabs.init sampleConfig
+                ( _, outMsg ) = Tabs.update (Tabs.ActivateTab "tab1") state
+            in
+            Expect.equal outMsg Nothing
+        , test "ActivateTab to same tab keeps state" <| \_ ->
+            let
+                state = Tabs.init sampleConfig
+                ( newState, _ ) = Tabs.update (Tabs.ActivateTab "tab1") state
+            in
+            Expect.equal (Tabs.activeTab newState) "tab1"
+        , test "KeyDown msg is handled" <| \_ ->
+            let
+                state = Tabs.init sampleConfig
+                ( newState, outMsg ) = Tabs.update (Tabs.KeyDown "tab1" 39) state
+            in
+            Expect.equal outMsg Nothing
+        , test "sequential ActivateTab messages" <| \_ ->
+            let
+                state = Tabs.init sampleConfig
+                ( s1, _ ) = Tabs.update (Tabs.ActivateTab "tab2") state
+                ( s2, _ ) = Tabs.update (Tabs.ActivateTab "tab3") s1
+            in
+            Expect.equal (Tabs.activeTab s2) "tab3"
+        , test "FocusTab then ActivateTab" <| \_ ->
+            let
+                state = Tabs.init sampleConfig
+                ( s1, _ ) = Tabs.update (Tabs.FocusTab "tab2") state
+                ( s2, outMsg ) = Tabs.update (Tabs.ActivateTab "tab2") s1
+            in
+            Expect.equal (Tabs.activeTab s2) "tab2"
+        ]
+
+
+queryTests : Test
+queryTests =
+    describe "queries"
+        [ test "activeTab returns current tab" <| \_ ->
+            Expect.equal (Tabs.activeTab (Tabs.init sampleConfig)) "tab1"
+        , test "activeTab after update" <| \_ ->
+            let
+                state = Tabs.init sampleConfig
+                ( newState, _ ) = Tabs.update (Tabs.ActivateTab "tab2") state
+            in
+            Expect.equal (Tabs.activeTab newState) "tab2"
+        ]
+
+
+setActiveTabTests : Test
+setActiveTabTests =
+    describe "setActiveTab"
+        [ test "changes active tab to tab2" <| \_ ->
+            Expect.equal (Tabs.activeTab (Tabs.setActiveTab "tab2" (Tabs.init sampleConfig))) "tab2"
+        , test "changes active tab to tab3" <| \_ ->
+            Expect.equal (Tabs.activeTab (Tabs.setActiveTab "tab3" (Tabs.init sampleConfig))) "tab3"
+        , test "setting same tab preserves state" <| \_ ->
+            Expect.equal (Tabs.activeTab (Tabs.setActiveTab "tab1" (Tabs.init sampleConfig))) "tab1"
+        , test "setting multiple times keeps last" <| \_ ->
+            let
+                state =
+                    Tabs.init sampleConfig
+                        |> Tabs.setActiveTab "tab2"
+                        |> Tabs.setActiveTab "tab3"
+                        |> Tabs.setActiveTab "tab1"
+            in
+            Expect.equal (Tabs.activeTab state) "tab1"
+        ]
+
+
+viewTests : Test
+viewTests =
+    describe "view"
+        [ test "horizontal tabs render" <| \_ ->
+            let
+                _ = Tabs.view sampleConfig sampleViewCfg (Tabs.init sampleConfig)
+            in
+            Expect.pass
+        , test "vertical tabs render" <| \_ ->
+            let
+                config = { sampleConfig | orientation = Tabs.Vertical }
+                _ = Tabs.view config sampleViewCfg (Tabs.init config)
+            in
+            Expect.pass
+        , test "manual mode tabs render" <| \_ ->
+            let
+                config = { sampleConfig | activationMode = Tabs.Manual }
+                _ = Tabs.view config sampleViewCfg (Tabs.init config)
+            in
+            Expect.pass
+        , test "active tab2 renders" <| \_ ->
+            let
+                state = Tabs.setActiveTab "tab2" (Tabs.init sampleConfig)
+                _ = Tabs.view sampleConfig sampleViewCfg state
+            in
+            Expect.pass
+        , test "disabled tab renders" <| \_ ->
+            let
+                _ = Tabs.view sampleConfig sampleViewCfg (Tabs.init sampleConfig)
+            in
+            Expect.pass
+        ]
+
+
+sampleViewCfg : Tabs.ViewConfig String
+sampleViewCfg =
+    { toMsg = \_ -> "msg"
+    , tabList = \attrs children -> Html.div attrs children
+    , tab = \tabItem state attrs -> Html.button attrs [ Html.text tabItem.label ]
+    , panel = \tabItem state attrs -> Html.div attrs [ Html.text tabItem.id ]
+    , panelContent = \tabKey -> Html.text tabKey
+    }

@@ -1,0 +1,210 @@
+module Test.Dialog exposing (main)
+
+import Ui.Dialog as Dialog
+import Html
+import Test exposing (Test, describe, test)
+import Expect
+
+
+main : Test
+main =
+    describe "Ui.Dialog"
+        [ initTests
+        , controlledModeTests
+        , updateMsgTests
+        , viewTests
+        ]
+
+
+sampleConfig : Dialog.Config
+sampleConfig =
+    { id = "test-dialog"
+    , modal = True
+    , closeOnOverlayClick = True
+    , closeOnEscape = True
+    }
+
+
+initTests : Test
+initTests =
+    describe "init"
+        [ test "dialog starts closed" <| \_ ->
+            Expect.equal (Dialog.isOpen (Dialog.init sampleConfig)) False
+        , test "non-modal dialog starts closed" <| \_ ->
+            let
+                config = { sampleConfig | modal = False }
+            in
+            Expect.equal (Dialog.isOpen (Dialog.init config)) False
+        ]
+
+
+controlledModeTests : Test
+controlledModeTests =
+    describe "controlled mode"
+        [ test "open sets isOpen to True" <| \_ ->
+            Expect.equal (Dialog.isOpen (Dialog.open (Dialog.init sampleConfig))) True
+        , test "close sets isOpen to False" <| \_ ->
+            Expect.equal
+                (Dialog.isOpen (Dialog.close (Dialog.open (Dialog.init sampleConfig))))
+                False
+        , test "close on already closed is no-op" <| \_ ->
+            Expect.equal (Dialog.isOpen (Dialog.close (Dialog.init sampleConfig))) False
+        , test "open is idempotent" <| \_ ->
+            Expect.equal
+                (Dialog.isOpen (Dialog.open (Dialog.open (Dialog.init sampleConfig))))
+                True
+        , test "open close open results in open" <| \_ ->
+            let
+                state =
+                    Dialog.init sampleConfig
+                        |> Dialog.open
+                        |> Dialog.close
+                        |> Dialog.open
+            in
+            Expect.equal (Dialog.isOpen state) True
+        ]
+
+
+updateMsgTests : Test
+updateMsgTests =
+    describe "update with Msg"
+        [ test "Open msg opens dialog" <| \_ ->
+            let
+                ( state, outMsg ) =
+                    Dialog.update Dialog.Open (Dialog.init sampleConfig)
+            in
+            Expect.equal (Dialog.isOpen state) True
+        , test "Open msg produces no OutMsg" <| \_ ->
+            let
+                ( _, outMsg ) =
+                    Dialog.update Dialog.Open (Dialog.init sampleConfig)
+            in
+            Expect.equal outMsg Nothing
+        , test "Close msg closes dialog" <| \_ ->
+            let
+                opened = Dialog.open (Dialog.init sampleConfig)
+                ( state, _ ) = Dialog.update Dialog.Close opened
+            in
+            Expect.equal (Dialog.isOpen state) False
+        , test "Close msg produces Closed OutMsg" <| \_ ->
+            let
+                opened = Dialog.open (Dialog.init sampleConfig)
+                ( _, outMsg ) = Dialog.update Dialog.Close opened
+            in
+            Expect.equal outMsg (Just Dialog.Closed)
+        , test "OverlayClicked closes when closeOnOverlayClick is True" <| \_ ->
+            let
+                opened = Dialog.open (Dialog.init sampleConfig)
+                ( state, _ ) = Dialog.update Dialog.OverlayClicked opened
+            in
+            Expect.equal (Dialog.isOpen state) False
+        , test "OverlayClicked produces Closed OutMsg" <| \_ ->
+            let
+                opened = Dialog.open (Dialog.init sampleConfig)
+                ( _, outMsg ) = Dialog.update Dialog.OverlayClicked opened
+            in
+            Expect.equal outMsg (Just Dialog.Closed)
+        , test "OverlayClicked ignored when closeOnOverlayClick is False" <| \_ ->
+            let
+                config = { sampleConfig | closeOnOverlayClick = False }
+                opened = Dialog.open (Dialog.init config)
+                ( state, outMsg ) = Dialog.update Dialog.OverlayClicked opened
+            in
+            Expect.equal (Dialog.isOpen state) True
+        , test "OverlayClicked ignored produces Nothing" <| \_ ->
+            let
+                config = { sampleConfig | closeOnOverlayClick = False }
+                opened = Dialog.open (Dialog.init config)
+                ( _, outMsg ) = Dialog.update Dialog.OverlayClicked opened
+            in
+            Expect.equal outMsg Nothing
+        , test "EscapePressed closes when closeOnEscape is True" <| \_ ->
+            let
+                opened = Dialog.open (Dialog.init sampleConfig)
+                ( state, _ ) = Dialog.update Dialog.EscapePressed opened
+            in
+            Expect.equal (Dialog.isOpen state) False
+        , test "EscapePressed produces Closed OutMsg" <| \_ ->
+            let
+                opened = Dialog.open (Dialog.init sampleConfig)
+                ( _, outMsg ) = Dialog.update Dialog.EscapePressed opened
+            in
+            Expect.equal outMsg (Just Dialog.Closed)
+        , test "EscapePressed ignored when closeOnEscape is False" <| \_ ->
+            let
+                config = { sampleConfig | closeOnEscape = False }
+                opened = Dialog.open (Dialog.init config)
+                ( state, outMsg ) = Dialog.update Dialog.EscapePressed opened
+            in
+            Expect.equal (Dialog.isOpen state) True
+        , test "EscapePressed ignored produces Nothing" <| \_ ->
+            let
+                config = { sampleConfig | closeOnEscape = False }
+                opened = Dialog.open (Dialog.init config)
+                ( _, outMsg ) = Dialog.update Dialog.EscapePressed opened
+            in
+            Expect.equal outMsg Nothing
+        ]
+
+
+viewTests : Test
+viewTests =
+    describe "view"
+        [ test "closed dialog renders" <| \_ ->
+            let
+                _ = Dialog.view sampleViewCfg (Dialog.init sampleConfig)
+            in
+            Expect.pass
+        , test "open dialog renders" <| \_ ->
+            let
+                _ = Dialog.view sampleViewCfg (Dialog.open (Dialog.init sampleConfig))
+            in
+            Expect.pass
+        , test "open dialog with overlay renders" <| \_ ->
+            let
+                _ = Dialog.view sampleViewCfg (Dialog.open (Dialog.init sampleConfig))
+            in
+            Expect.pass
+        , test "open dialog without overlay renders" <| \_ ->
+            let
+                viewCfg = { sampleViewCfg | overlay = Nothing }
+                _ = Dialog.view viewCfg (Dialog.open (Dialog.init sampleConfig))
+            in
+            Expect.pass
+        , test "open dialog with description renders" <| \_ ->
+            let
+                viewCfg = { sampleViewCfg | description = Just (\attrs -> Html.p attrs [ Html.text "desc" ]) }
+                _ = Dialog.view viewCfg (Dialog.open (Dialog.init sampleConfig))
+            in
+            Expect.pass
+        , test "open dialog with close button renders" <| \_ ->
+            let
+                viewCfg = { sampleViewCfg | closeButton = Just (\attrs -> Html.button attrs [ Html.text "X" ]) }
+                _ = Dialog.view viewCfg (Dialog.open (Dialog.init sampleConfig))
+            in
+            Expect.pass
+        , test "non-modal open dialog renders" <| \_ ->
+            let
+                config = { sampleConfig | modal = False }
+                _ = Dialog.view sampleViewCfg (Dialog.open (Dialog.init config))
+            in
+            Expect.pass
+        , test "dialog with escape disabled renders" <| \_ ->
+            let
+                config = { sampleConfig | closeOnEscape = False }
+                _ = Dialog.view sampleViewCfg (Dialog.open (Dialog.init config))
+            in
+            Expect.pass
+        ]
+
+
+sampleViewCfg : Dialog.ViewConfig String
+sampleViewCfg =
+    { toMsg = \_ -> "msg"
+    , trigger = \attrs -> Html.button attrs [ Html.text "Open" ]
+    , overlay = Just (\attrs -> Html.div attrs [])
+    , content = \attrs -> Html.div attrs [ Html.text "Content" ]
+    , title = \attrs -> Html.h2 attrs [ Html.text "Title" ]
+    , description = Nothing
+    , closeButton = Nothing
+    }

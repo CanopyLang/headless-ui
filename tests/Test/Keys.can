@@ -1,0 +1,52 @@
+module Test.Keys exposing (main)
+
+import Ui.Internal.Keys as Keys
+import Test exposing (Test, describe, test)
+import Expect
+
+
+main : Test
+main =
+    describe "Ui.Internal.Keys"
+        [ activationTests
+        , navigationTests
+        , jumpTests
+        ]
+
+
+activationTests : Test
+activationTests =
+    describe "activation keys"
+        [ test "enter is 13" <| \_ ->
+            Expect.equal Keys.enter 13
+        , test "space is 32" <| \_ ->
+            Expect.equal Keys.space 32
+        , test "escape is 27" <| \_ ->
+            Expect.equal Keys.escape 27
+        , test "tab is 9" <| \_ ->
+            Expect.equal Keys.tab 9
+        ]
+
+
+navigationTests : Test
+navigationTests =
+    describe "navigation keys"
+        [ test "arrowUp is 38" <| \_ ->
+            Expect.equal Keys.arrowUp 38
+        , test "arrowDown is 40" <| \_ ->
+            Expect.equal Keys.arrowDown 40
+        , test "arrowLeft is 37" <| \_ ->
+            Expect.equal Keys.arrowLeft 37
+        , test "arrowRight is 39" <| \_ ->
+            Expect.equal Keys.arrowRight 39
+        ]
+
+
+jumpTests : Test
+jumpTests =
+    describe "jump keys"
+        [ test "home is 36" <| \_ ->
+            Expect.equal Keys.home 36
+        , test "end is 35" <| \_ ->
+            Expect.equal Keys.end 35
+        ]
