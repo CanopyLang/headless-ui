@@ -1,0 +1,121 @@
+module Test.Button exposing (main)
+
+import Ui.Button as Button
+import Html
+import Test exposing (Test, describe, test)
+import Expect
+
+
+main : Test
+main =
+    describe "Ui.Button"
+        [ viewTests
+        , simpleTests
+        ]
+
+
+viewTests : Test
+viewTests =
+    describe "view"
+        [ test "view with no modifiers renders" <| \_ ->
+            let
+                _ = Button.view [] [] [ Html.text "Click" ]
+            in
+            Expect.pass
+        , test "view with disabled renders" <| \_ ->
+            let
+                _ = Button.view [ Button.disabled ] [] [ Html.text "Click" ]
+            in
+            Expect.pass
+        , test "view with loading renders" <| \_ ->
+            let
+                _ = Button.view [ Button.loading ] [] [ Html.text "Click" ]
+            in
+            Expect.pass
+        , test "view with pressed True renders" <| \_ ->
+            let
+                _ = Button.view [ Button.pressed True ] [] [ Html.text "Toggle" ]
+            in
+            Expect.pass
+        , test "view with pressed False renders" <| \_ ->
+            let
+                _ = Button.view [ Button.pressed False ] [] [ Html.text "Toggle" ]
+            in
+            Expect.pass
+        , test "view with expanded True renders" <| \_ ->
+            let
+                _ = Button.view [ Button.expanded True ] [] [ Html.text "Expand" ]
+            in
+            Expect.pass
+        , test "view with ariaLabel renders" <| \_ ->
+            let
+                _ = Button.view [ Button.ariaLabel "Close dialog" ] [] [ Html.text "X" ]
+            in
+            Expect.pass
+        , test "view with ariaControls renders" <| \_ ->
+            let
+                _ = Button.view [ Button.ariaControls "panel-1" ] [] [ Html.text "Toggle" ]
+            in
+            Expect.pass
+        , test "view with multiple modifiers renders" <| \_ ->
+            let
+                _ = Button.view
+                        [ Button.pressed True
+                        , Button.ariaLabel "Toggle sidebar"
+                        , Button.ariaControls "sidebar"
+                        ]
+                        []
+                        [ Html.text "Toggle" ]
+            in
+            Expect.pass
+        , test "view with empty children renders" <| \_ ->
+            let
+                _ = Button.view [] [] []
+            in
+            Expect.pass
+        ]
+
+
+simpleTests : Test
+simpleTests =
+    describe "simple"
+        [ test "simple renders with label" <| \_ ->
+            let
+                _ = Button.simple "Click me" []
+            in
+            Expect.pass
+        , test "simple with disabled" <| \_ ->
+            let
+                _ = Button.simple "Click" [ Button.simpleDisabled ]
+            in
+            Expect.pass
+        , test "simple with loading" <| \_ ->
+            let
+                _ = Button.simple "Save" [ Button.simpleLoading ]
+            in
+            Expect.pass
+        , test "simple with onClick" <| \_ ->
+            let
+                _ = Button.simple "Save" [ Button.simpleOnClick "clicked" ]
+            in
+            Expect.pass
+        , test "simple with multiple attrs" <| \_ ->
+            let
+                _ = Button.simple "Toggle"
+                        [ Button.simplePressed True
+                        , Button.simpleAriaLabel "Toggle sidebar"
+                        , Button.simpleAriaControls "sidebar"
+                        ]
+            in
+            Expect.pass
+        , test "simple with id" <| \_ ->
+            let
+                _ = Button.simple "OK" [ Button.simpleId "ok-btn" ]
+            in
+            Expect.pass
+        , test "simple with expanded" <| \_ ->
+            let
+                _ = Button.simple "Menu" [ Button.simpleExpanded True ]
+            in
+            Expect.pass
+        ]

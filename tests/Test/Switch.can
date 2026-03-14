@@ -1,0 +1,173 @@
+module Test.Switch exposing (main)
+
+import Ui.Switch as Switch
+import Html
+import Test exposing (Test, describe, test)
+import Expect
+
+
+main : Test
+main =
+    describe "Ui.Switch"
+        [ initTests
+        , updateTests
+        , queryTests
+        , viewTests
+        , simpleTests
+        ]
+
+
+sampleConfig : Switch.Config
+sampleConfig =
+    { id = "test-switch"
+    , label = "Toggle me"
+    , disabled = False
+    }
+
+
+initTests : Test
+initTests =
+    describe "init"
+        [ test "init checked True -> isChecked True" <| \_ ->
+            Expect.equal (Switch.isChecked (Switch.init { checked = True })) True
+        , test "init checked False -> isChecked False" <| \_ ->
+            Expect.equal (Switch.isChecked (Switch.init { checked = False })) False
+        ]
+
+
+updateTests : Test
+updateTests =
+    describe "update"
+        [ test "Toggle from unchecked -> checked" <| \_ ->
+            let
+                state = Switch.init { checked = False }
+                ( newState, _ ) = Switch.update Switch.Toggle state
+            in
+            Expect.equal (Switch.isChecked newState) True
+        , test "Toggle from checked -> unchecked" <| \_ ->
+            let
+                state = Switch.init { checked = True }
+                ( newState, _ ) = Switch.update Switch.Toggle state
+            in
+            Expect.equal (Switch.isChecked newState) False
+        , test "Toggle produces Toggled True when toggling to true" <| \_ ->
+            let
+                state = Switch.init { checked = False }
+                ( _, outMsg ) = Switch.update Switch.Toggle state
+            in
+            Expect.equal outMsg (Just (Switch.Toggled True))
+        , test "Toggle produces Toggled False when toggling to false" <| \_ ->
+            let
+                state = Switch.init { checked = True }
+                ( _, outMsg ) = Switch.update Switch.Toggle state
+            in
+            Expect.equal outMsg (Just (Switch.Toggled False))
+        , test "SetChecked True sets checked" <| \_ ->
+            let
+                state = Switch.init { checked = False }
+                ( newState, _ ) = Switch.update (Switch.SetChecked True) state
+            in
+            Expect.equal (Switch.isChecked newState) True
+        , test "SetChecked False sets unchecked" <| \_ ->
+            let
+                state = Switch.init { checked = True }
+                ( newState, _ ) = Switch.update (Switch.SetChecked False) state
+            in
+            Expect.equal (Switch.isChecked newState) False
+        , test "SetChecked to same state produces Nothing" <| \_ ->
+            let
+                state = Switch.init { checked = True }
+                ( _, outMsg ) = Switch.update (Switch.SetChecked True) state
+            in
+            Expect.equal outMsg Nothing
+        , test "SetChecked to different state produces outMsg" <| \_ ->
+            let
+                state = Switch.init { checked = False }
+                ( _, outMsg ) = Switch.update (Switch.SetChecked True) state
+            in
+            Expect.equal outMsg (Just (Switch.Toggled True))
+        ]
+
+
+queryTests : Test
+queryTests =
+    describe "queries"
+        [ test "toggle function flips state" <| \_ ->
+            let
+                state = Switch.init { checked = False }
+            in
+            Expect.equal (Switch.isChecked (Switch.toggle state)) True
+        , test "toggle twice returns to original" <| \_ ->
+            let
+                state = Switch.init { checked = False }
+            in
+            Expect.equal (Switch.isChecked (Switch.toggle (Switch.toggle state))) False
+        ]
+
+
+viewTests : Test
+viewTests =
+    describe "view"
+        [ test "view renders unchecked" <| \_ ->
+            let
+                _ = Switch.view sampleConfig sampleViewCfg (Switch.init { checked = False })
+            in
+            Expect.pass
+        , test "view renders checked" <| \_ ->
+            let
+                _ = Switch.view sampleConfig sampleViewCfg (Switch.init { checked = True })
+            in
+            Expect.pass
+        ]
+
+
+sampleViewCfg : Switch.ViewConfig String
+sampleViewCfg =
+    { toMsg = \_ -> "msg"
+    , switch = \state attrs -> Html.span attrs [ Html.text (if state.isChecked then "on" else "off") ]
+    , label = \attrs -> Html.label attrs [ Html.text "Toggle" ]
+    }
+
+
+simpleTests : Test
+simpleTests =
+    describe "simple"
+        [ test "simple renders static" <| \_ ->
+            let
+                state = Switch.init { checked = False }
+                _ = Switch.simple "switch-1" "Notifications" [] state
+            in
+            Expect.pass
+        , test "simple with onMsg renders" <| \_ ->
+            let
+                state = Switch.init { checked = False }
+                _ = Switch.simple "switch-1" "Notifications"
+                        [ Switch.simpleOnMsg identity ]
+                        state
+            in
+            Expect.pass
+        , test "simple with disabled" <| \_ ->
+            let
+                state = Switch.init { checked = True }
+                _ = Switch.simple "switch-1" "Notifications"
+                        [ Switch.simpleDisabled
+                        , Switch.simpleOnMsg identity
+                        ]
+                        state
+            in
+            Expect.pass
+        , test "simple static checked true" <| \_ ->
+            let
+                state = Switch.init { checked = True }
+                _ = Switch.simple "switch-1" "Dark mode" [] state
+            in
+            Expect.pass
+        , test "simple with disabled static" <| \_ ->
+            let
+                state = Switch.init { checked = False }
+                _ = Switch.simple "switch-1" "Feature flag"
+                        [ Switch.simpleDisabled ]
+                        state
+            in
+            Expect.pass
+        ]

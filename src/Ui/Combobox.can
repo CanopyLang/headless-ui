@@ -1,0 +1,505 @@
+module Ui.Combobox exposing
+    ( State, Msg(..), OutMsg(..)
+    , Option, Config, ViewConfig
+    , init, update, view
+    , isOpen, inputValue, activeIndex
+    , SimpleAttribute
+    , simple
+    , simpleOption, simpleOptionDisabled, simplePlaceholder
+    , simpleOnMsg
+    , simpleRenderInput, simpleRenderListbox, simpleRenderOption
+    , simpleHtmlAttributes
+    )
+
+{-| Accessible combobox implementing the WAI-ARIA Combobox pattern
+with list autocomplete.
+
+Provides keyboard navigation (arrow keys cycle through options,
+Enter selects, Escape closes), correct ARIA roles (`combobox`,
+`listbox`, `option`), `aria-activedescendant` tracking, and
+`aria-autocomplete="list"`.
+
+# State
+@docs State, Msg, OutMsg
+
+# Configuration
+@docs Option, Config, ViewConfig
+
+# TEA
+@docs init, update, view
+
+# Queries
+@docs isOpen, inputValue, activeIndex
+-}
+
+import Html
+import Html.Attributes as Attr
+import Html.Events as Events
+import Json.Decode as Decode
+import Ui.Internal.Id as Id
+import Ui.Internal.Keys as Keys
+import Ui.Internal.KeyHandler as KeyHandler
+import Ui.Internal.ListNav as ListNav
+
+
+-- TYPES
+
+
+{-| Opaque component state. Store in your model. -}
+type State
+    = State StateRecord
+
+
+type alias StateRecord =
+    { isOpen : Bool
+    , inputValue : String
+    , activeIndex : Int
+    }
+
+
+{-| Configuration for a single selectable option. -}
+type alias Option value =
+    { value : value
+    , label : String
+    , disabled : Bool
+    }
+
+
+{-| Opaque internal messages. Delegate to `update`. -}
+type Msg
+    = SetInput String
+    | OpenList
+    | CloseList
+    | MoveUp
+    | MoveDown
+    | MoveFirst
+    | MoveLast
+    | SelectActive
+    | SelectIndex Int
+    | SetActive Int
+
+
+{-| Meaningful events communicated to the parent. -}
+type OutMsg value
+    = Selected value
+    | InputChanged String
+    | Opened
+    | Closed
+
+
+{-| Component configuration. -}
+type alias Config value =
+    { id : String
+    , options : List (Option value)
+    , toLabel : value -> String
+    , placeholder : String
+    }
+
+
+{-| Rendering configuration. The parent provides functions that produce
+the actual HTML, receiving ARIA attributes to spread onto elements. -}
+type alias ViewConfig value msg =
+    { toMsg : Msg -> msg
+    , input :
+        { isOpen : Bool, value : String }
+        -> List (Html.Attribute msg)
+        -> Html.Html msg
+    , listbox :
+        List (Html.Attribute msg)
+        -> List (Html.Html msg)
+        -> Html.Html msg
+    , option :
+        Option value
+        -> { isActive : Bool }
+        -> List (Html.Attribute msg)
+        -> Html.Html msg
+    }
+
+
+-- INIT
+
+
+{-| Initialize combobox state with the listbox closed and an empty
+input value. -}
+init : Config value -> State
+init _ =
+    State
+        { isOpen = False
+        , inputValue = ""
+        , activeIndex = 0
+        }
+
+
+-- UPDATE
+
+
+{-| Process an internal message. Returns updated state and an optional
+OutMsg for meaningful events (selection, input change, open, close). -}
+update : Config value -> Msg -> State -> ( State, Maybe (OutMsg value) )
+update config msg (State state) =
+    let
+        optionCount =
+            List.length config.options
+    in
+    case msg of
+        SetInput val ->
+            ( State { state | inputValue = val, isOpen = True, activeIndex = 0 }
+            , Just (InputChanged val)
+            )
+
+        OpenList ->
+            if state.isOpen then
+                ( State state, Nothing )
+            else
+                ( State { state | isOpen = True, activeIndex = 0 }, Just Opened )
+
+        CloseList ->
+            if state.isOpen then
+                ( State { state | isOpen = False }, Just Closed )
+            else
+                ( State state, Nothing )
+
+        MoveUp ->
+            let
+                newIndex =
+                    if state.activeIndex <= 0 then
+                        optionCount - 1
+                    else
+                        state.activeIndex - 1
+            in
+            ( State { state | activeIndex = newIndex, isOpen = True }, Nothing )
+
+        MoveDown ->
+            let
+                newIndex =
+                    if state.activeIndex >= optionCount - 1 then
+                        0
+                    else
+                        state.activeIndex + 1
+            in
+            ( State { state | activeIndex = newIndex, isOpen = True }, Nothing )
+
+        MoveFirst ->
+            ( State { state | activeIndex = 0 }, Nothing )
+
+        MoveLast ->
+            ( State { state | activeIndex = optionCount - 1 }, Nothing )
+
+        SelectActive ->
+            selectByIndex config state state.activeIndex
+
+        SelectIndex idx ->
+            selectByIndex config state idx
+
+        SetActive idx ->
+            ( State { state | activeIndex = idx }, Nothing )
+
+
+selectByIndex : Config value -> StateRecord -> Int -> ( State, Maybe (OutMsg value) )
+selectByIndex config state idx =
+    case ListNav.getAt idx config.options of
+        Just opt ->
+            if opt.disabled then
+                ( State state, Nothing )
+            else
+                ( State
+                    { state
+                        | isOpen = False
+                        , inputValue = config.toLabel opt.value
+                    }
+                , Just (Selected opt.value)
+                )
+
+        Nothing ->
+            ( State state, Nothing )
+
+
+-- QUERIES
+
+
+{-| Whether the listbox is currently open. -}
+isOpen : State -> Bool
+isOpen (State state) =
+    state.isOpen
+
+
+{-| Current value of the text input. -}
+inputValue : State -> String
+inputValue (State state) =
+    state.inputValue
+
+
+{-| Index of the currently active (highlighted) option. -}
+activeIndex : State -> Int
+activeIndex (State state) =
+    state.activeIndex
+
+
+-- VIEW
+
+
+{-| Render the combobox input and listbox with correct ARIA attributes. -}
+view : Config value -> ViewConfig value msg -> State -> Html.Html msg
+view config viewCfg (State state) =
+    let
+        listboxId =
+            Id.listbox config.id
+
+        inputId =
+            Id.input config.id
+
+        inputState =
+            { isOpen = state.isOpen
+            , value = state.inputValue
+            }
+
+        activeDescAttr =
+            if state.isOpen then
+                [ Attr.attribute "aria-activedescendant"
+                    (Id.option config.id state.activeIndex)
+                ]
+            else
+                []
+
+        inputAttrs =
+            [ Attr.attribute "role" "combobox"
+            , Attr.id inputId
+            , Attr.attribute "aria-autocomplete" "list"
+            , Attr.attribute "aria-expanded" (KeyHandler.boolStr state.isOpen)
+            , Attr.attribute "aria-controls" listboxId
+            , Attr.attribute "aria-haspopup" "listbox"
+            , Attr.value state.inputValue
+            , Attr.placeholder config.placeholder
+            , Events.onInput (viewCfg.toMsg << SetInput)
+            , Events.onFocus (viewCfg.toMsg OpenList)
+            , Events.onBlur (viewCfg.toMsg CloseList)
+            , comboboxKeyDown viewCfg
+            ] ++ activeDescAttr
+
+        listboxAttrs =
+            [ Attr.attribute "role" "listbox"
+            , Attr.id listboxId
+            , Attr.attribute "aria-labelledby" inputId
+            , Attr.tabindex -1
+            , if state.isOpen then
+                Attr.style "display" "block"
+              else
+                Attr.style "display" "none"
+            ]
+
+        renderedOptions =
+            List.indexedMap (viewOption config viewCfg state) config.options
+    in
+    Html.div []
+        [ viewCfg.input inputState inputAttrs
+        , viewCfg.listbox listboxAttrs renderedOptions
+        ]
+
+
+viewOption : Config value -> ViewConfig value msg -> StateRecord -> Int -> Option value -> Html.Html msg
+viewOption config viewCfg state index opt =
+    let
+        optIsActive =
+            state.isOpen && index == state.activeIndex
+
+        attrs =
+            [ Attr.attribute "role" "option"
+            , Attr.id (Id.option config.id index)
+            , Attr.attribute "aria-selected" (KeyHandler.boolStr optIsActive)
+            , Attr.attribute "aria-disabled" (KeyHandler.boolStr opt.disabled)
+            , Events.onMouseDown (viewCfg.toMsg (SelectIndex index))
+            , Events.onMouseEnter (viewCfg.toMsg (SetActive index))
+            ]
+    in
+    viewCfg.option opt { isActive = optIsActive } attrs
+
+
+comboboxKeyDown : ViewConfig value msg -> Html.Attribute msg
+comboboxKeyDown viewCfg =
+    KeyHandler.preventDefaultOnKeyDown viewCfg.toMsg
+        [ ( Keys.arrowDown, MoveDown )
+        , ( Keys.arrowUp, MoveUp )
+        , ( Keys.enter, SelectActive )
+        , ( Keys.escape, CloseList )
+        , ( Keys.home, MoveFirst )
+        , ( Keys.end, MoveLast )
+        ]
+
+
+-- BUILDER API
+
+
+{-| Opaque attribute for configuring the simple combobox builder. -}
+type SimpleAttribute value msg
+    = SimpleAttribute (ComboboxBuilder value msg -> ComboboxBuilder value msg)
+
+
+{-| Builder record holding all configuration for `simple`. -}
+type alias ComboboxBuilder value msg =
+    { id : String
+    , options : List (Option value)
+    , toLabel : value -> String
+    , placeholder : String
+    , toMsg : Maybe (Msg -> msg)
+    , renderInput : Maybe ({ isOpen : Bool, value : String } -> List (Html.Attribute msg) -> Html.Html msg)
+    , renderListbox : Maybe (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg)
+    , renderOption : Maybe (Option value -> { isActive : Bool } -> List (Html.Attribute msg) -> Html.Html msg)
+    , htmlAttributes : List (Html.Attribute msg)
+    }
+
+
+{-| Render a combobox with sensible defaults. Provide an `id`, a
+`toLabel` function, a list of `SimpleAttribute`s, and the current
+`State`. When `simpleOnMsg` is provided the full interactive `view`
+is used; otherwise a static HTML representation is rendered. -}
+simple : String -> (value -> String) -> List (SimpleAttribute value msg) -> State -> Html.Html msg
+simple id toLabel attrs state =
+    let
+        defaultBuilder =
+            { id = id
+            , options = []
+            , toLabel = toLabel
+            , placeholder = ""
+            , toMsg = Nothing
+            , renderInput = Nothing
+            , renderListbox = Nothing
+            , renderOption = Nothing
+            , htmlAttributes = []
+            }
+
+        builder =
+            List.foldl (\(SimpleAttribute fn) b -> fn b) defaultBuilder attrs
+
+        inputRenderer =
+            Maybe.withDefault
+                (\st a -> Html.input a [])
+                builder.renderInput
+
+        listboxRenderer =
+            Maybe.withDefault
+                (\a c -> Html.div a c)
+                builder.renderListbox
+
+        optionRenderer =
+            Maybe.withDefault
+                (\opt _ a -> Html.div a [ Html.text opt.label ])
+                builder.renderOption
+    in
+    case builder.toMsg of
+        Just wrap ->
+            let
+                config =
+                    { id = builder.id
+                    , options = builder.options
+                    , toLabel = builder.toLabel
+                    , placeholder = builder.placeholder
+                    }
+
+                viewCfg =
+                    { toMsg = wrap
+                    , input = inputRenderer
+                    , listbox = listboxRenderer
+                    , option = optionRenderer
+                    }
+            in
+            view config viewCfg state
+
+        Nothing ->
+            simpleStaticCombobox builder inputRenderer listboxRenderer optionRenderer state
+
+
+simpleStaticCombobox :
+    ComboboxBuilder value msg
+    -> ({ isOpen : Bool, value : String } -> List (Html.Attribute msg) -> Html.Html msg)
+    -> (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg)
+    -> (Option value -> { isActive : Bool } -> List (Html.Attribute msg) -> Html.Html msg)
+    -> State
+    -> Html.Html msg
+simpleStaticCombobox builder inputRenderer listboxRenderer optionRenderer (State state) =
+    let
+        inputAttrs =
+            [ Attr.attribute "role" "combobox"
+            , Attr.id (Id.input builder.id)
+            , Attr.attribute "aria-autocomplete" "list"
+            , Attr.attribute "aria-expanded" (KeyHandler.boolStr state.isOpen)
+            , Attr.attribute "aria-controls" (Id.listbox builder.id)
+            , Attr.attribute "aria-haspopup" "listbox"
+            , Attr.value state.inputValue
+            , Attr.placeholder builder.placeholder
+            ]
+
+        listboxAttrs =
+            [ Attr.attribute "role" "listbox"
+            , Attr.id (Id.listbox builder.id)
+            , Attr.attribute "aria-labelledby" (Id.input builder.id)
+            , Attr.tabindex -1
+            , Attr.style "display" "none"
+            ]
+
+        renderedOptions =
+            List.indexedMap
+                (\index opt ->
+                    let
+                        optAttrs =
+                            [ Attr.attribute "role" "option"
+                            , Attr.id (Id.option builder.id index)
+                            , Attr.attribute "aria-selected" "false"
+                            , Attr.attribute "aria-disabled" (KeyHandler.boolStr opt.disabled)
+                            ]
+                    in
+                    optionRenderer opt { isActive = False } optAttrs
+                )
+                builder.options
+    in
+    Html.div builder.htmlAttributes
+        [ inputRenderer { isOpen = state.isOpen, value = state.inputValue } inputAttrs
+        , listboxRenderer listboxAttrs renderedOptions
+        ]
+
+
+{-| Add a selectable option. -}
+simpleOption : value -> String -> SimpleAttribute value msg
+simpleOption val label =
+    SimpleAttribute (\b -> { b | options = b.options ++ [ { value = val, label = label, disabled = False } ] })
+
+
+{-| Add a disabled option. -}
+simpleOptionDisabled : value -> String -> SimpleAttribute value msg
+simpleOptionDisabled val label =
+    SimpleAttribute (\b -> { b | options = b.options ++ [ { value = val, label = label, disabled = True } ] })
+
+
+{-| Set the placeholder text for the input. -}
+simplePlaceholder : String -> SimpleAttribute value msg
+simplePlaceholder p =
+    SimpleAttribute (\b -> { b | placeholder = p })
+
+
+{-| Provide a message wrapper to enable interactive behaviour. -}
+simpleOnMsg : (Msg -> msg) -> SimpleAttribute value msg
+simpleOnMsg wrap =
+    SimpleAttribute (\b -> { b | toMsg = Just wrap })
+
+
+{-| Override the input renderer. -}
+simpleRenderInput : ({ isOpen : Bool, value : String } -> List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute value msg
+simpleRenderInput fn =
+    SimpleAttribute (\b -> { b | renderInput = Just fn })
+
+
+{-| Override the listbox renderer. -}
+simpleRenderListbox : (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg) -> SimpleAttribute value msg
+simpleRenderListbox fn =
+    SimpleAttribute (\b -> { b | renderListbox = Just fn })
+
+
+{-| Override the option renderer. -}
+simpleRenderOption : (Option value -> { isActive : Bool } -> List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute value msg
+simpleRenderOption fn =
+    SimpleAttribute (\b -> { b | renderOption = Just fn })
+
+
+{-| Add extra HTML attributes to the root element. -}
+simpleHtmlAttributes : List (Html.Attribute msg) -> SimpleAttribute value msg
+simpleHtmlAttributes a =
+    SimpleAttribute (\b -> { b | htmlAttributes = b.htmlAttributes ++ a })

@@ -1,0 +1,394 @@
+module Ui.Collapsible exposing
+    ( State, Msg(..), OutMsg(..)
+    , Config, ViewConfig
+    , init, update, view
+    , isOpen, open, close, toggle
+    , SimpleAttribute
+    , simple
+    , simpleTriggerLabel, simpleChildren, simpleDisabled, simpleOnMsg
+    , simpleRenderTrigger, simpleRenderContent
+    , simpleHtmlAttributes
+    )
+
+{-| General-purpose animated expand/collapse container.
+
+Unlike Disclosure, the trigger can be any element (not just a button).
+Content receives a `data-state` attribute with values "open" or "closed"
+to enable CSS animation hooks.
+
+# State
+@docs State, Msg, OutMsg
+
+# Configuration
+@docs Config, ViewConfig
+
+# TEA
+@docs init, update, view
+
+# Queries and Manipulation
+@docs isOpen, open, close, toggle
+-}
+
+import Html
+import Html.Attributes as Attr
+import Html.Events as Events
+import Json.Decode as Decode
+import Ui.Internal.Id as Id
+import Ui.Internal.Keys as Keys
+import Ui.Internal.KeyHandler as KeyHandler
+
+
+-- TYPES
+
+
+{-| Opaque component state. Store in your model. -}
+type State
+    = State StateRecord
+
+
+type alias StateRecord =
+    { isOpen : Bool
+    }
+
+
+{-| Internal messages. Delegate to `update`.
+
+- `Toggle` — flips the open state
+- `SetOpen Bool` — sets the open state to a specific value
+-}
+type Msg
+    = Toggle
+    | SetOpen Bool
+
+
+{-| Meaningful events communicated to the parent when visibility changes.
+
+- `Toggled Bool` — carries the new open state
+-}
+type OutMsg
+    = Toggled Bool
+
+
+{-| Component configuration. Passed to `view` to provide identity and
+control whether interaction is disabled. -}
+type alias Config =
+    { id : String
+    , disabled : Bool
+    }
+
+
+{-| Rendering configuration. The parent provides functions that produce
+the actual HTML, receiving attributes to spread onto elements.
+
+- `trigger` receives the current open state and attributes including
+  `aria-expanded`, `aria-controls`, and `data-state`
+- `content` receives attributes including the element `id`, `role`,
+  `aria-labelledby`, and `data-state`, plus children to render inside
+-}
+type alias ViewConfig msg =
+    { toMsg : Msg -> msg
+    , trigger : { isOpen : Bool } -> List (Html.Attribute msg) -> Html.Html msg
+    , content : List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg
+    }
+
+
+-- INIT
+
+
+{-| Initialize collapsible state with the given open value. -}
+init : { open : Bool } -> State
+init opts =
+    State { isOpen = opts.open }
+
+
+-- UPDATE
+
+
+{-| Process an internal message. Returns updated state and an optional
+OutMsg when the open state changes. -}
+update : Msg -> State -> ( State, Maybe OutMsg )
+update msg (State state) =
+    case msg of
+        Toggle ->
+            let
+                newOpen =
+                    not state.isOpen
+            in
+            ( State { state | isOpen = newOpen }
+            , Just (Toggled newOpen)
+            )
+
+        SetOpen val ->
+            if val == state.isOpen then
+                ( State state, Nothing )
+            else
+                ( State { state | isOpen = val }
+                , Just (Toggled val)
+                )
+
+
+-- QUERIES
+
+
+{-| Query whether the collapsible content is currently visible. -}
+isOpen : State -> Bool
+isOpen (State state) =
+    state.isOpen
+
+
+{-| Programmatically open the collapsible content. -}
+open : State -> State
+open (State state) =
+    State { state | isOpen = True }
+
+
+{-| Programmatically close the collapsible content. -}
+close : State -> State
+close (State state) =
+    State { state | isOpen = False }
+
+
+{-| Flip the open state programmatically. -}
+toggle : State -> State
+toggle (State state) =
+    State { state | isOpen = not state.isOpen }
+
+
+-- VIEW
+
+
+{-| Render the collapsible trigger and content with correct ARIA attributes.
+The trigger receives `aria-expanded`, `aria-controls`, and `data-state`.
+The content region receives `role="region"`, `aria-labelledby`, `data-state`,
+and is hidden when closed. -}
+view : Config -> ViewConfig msg -> State -> Html.Html msg
+view config viewCfg (State state) =
+    let
+        contentId =
+            Id.content config.id
+
+        triggerId =
+            Id.trigger config.id
+
+        dataState =
+            if state.isOpen then
+                "open"
+            else
+                "closed"
+
+        triggerAttrs =
+            [ Attr.id triggerId
+            , Attr.attribute "aria-expanded" (KeyHandler.boolStr state.isOpen)
+            , Attr.attribute "aria-controls" contentId
+            , Attr.attribute "data-state" dataState
+            ]
+                ++ clickHandler config viewCfg
+
+        contentAttrs =
+            [ Attr.id contentId
+            , Attr.attribute "role" "region"
+            , Attr.attribute "aria-labelledby" triggerId
+            , Attr.attribute "data-state" dataState
+            , if state.isOpen then
+                Attr.style "display" "block"
+              else
+                Attr.style "display" "none"
+            ]
+    in
+    Html.div []
+        [ viewCfg.trigger { isOpen = state.isOpen } triggerAttrs
+        , viewCfg.content contentAttrs []
+        ]
+
+
+clickHandler : Config -> ViewConfig msg -> List (Html.Attribute msg)
+clickHandler config viewCfg =
+    if config.disabled then
+        []
+    else
+        [ Events.onClick (viewCfg.toMsg Toggle) ]
+
+
+
+-- SIMPLE BUILDER API
+
+
+{-| Opaque attribute type for the builder-style `simple` API. -}
+type SimpleAttribute msg
+    = SimpleAttribute (CollapsibleBuilder msg -> CollapsibleBuilder msg)
+
+
+{-| Builder record holding all configuration for a simple collapsible. -}
+type alias CollapsibleBuilder msg =
+    { id : String
+    , triggerLabel : String
+    , children : List (Html.Html msg)
+    , disabled : Bool
+    , toMsg : Maybe (Msg -> msg)
+    , renderTrigger : Maybe ({ isOpen : Bool } -> List (Html.Attribute msg) -> Html.Html msg)
+    , renderContent : Maybe (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg)
+    , htmlAttributes : List (Html.Attribute msg)
+    }
+
+
+defaultCollapsibleBuilder : String -> CollapsibleBuilder msg
+defaultCollapsibleBuilder id =
+    { id = id
+    , triggerLabel = ""
+    , children = []
+    , disabled = False
+    , toMsg = Nothing
+    , renderTrigger = Nothing
+    , renderContent = Nothing
+    , htmlAttributes = []
+    }
+
+
+applySimpleAttr : SimpleAttribute msg -> CollapsibleBuilder msg -> CollapsibleBuilder msg
+applySimpleAttr (SimpleAttribute f) builder =
+    f builder
+
+
+{-| Render a collapsible using the builder API.
+
+The first argument is the component ID. The second is a list of
+`SimpleAttribute` modifiers. The third is the component state.
+
+    Ui.Collapsible.simple "details"
+        [ Ui.Collapsible.simpleTriggerLabel "Show details"
+        , Ui.Collapsible.simpleChildren [ Html.text "Details here" ]
+        , Ui.Collapsible.simpleOnMsg CollapsibleMsg
+        ]
+        model.collapsibleState
+-}
+simple : String -> List (SimpleAttribute msg) -> State -> Html.Html msg
+simple id attrs state =
+    let
+        builder =
+            List.foldl applySimpleAttr (defaultCollapsibleBuilder id) attrs
+    in
+    case builder.toMsg of
+        Nothing ->
+            simpleStaticView builder state
+
+        Just toMsg ->
+            let
+                config =
+                    { id = builder.id
+                    , disabled = builder.disabled
+                    }
+
+                defaultTrigger openState triggerAttrs =
+                    Html.button (triggerAttrs ++ builder.htmlAttributes) [ Html.text builder.triggerLabel ]
+
+                defaultContent contentAttrs contentChildren =
+                    Html.div contentAttrs contentChildren
+
+                triggerRenderer =
+                    Maybe.withDefault defaultTrigger builder.renderTrigger
+
+                contentRenderer =
+                    Maybe.withDefault defaultContent builder.renderContent
+
+                viewCfg =
+                    { toMsg = toMsg
+                    , trigger = triggerRenderer
+                    , content = contentRenderer
+                    }
+            in
+            view config viewCfg state
+
+
+simpleStaticView : CollapsibleBuilder msg -> State -> Html.Html msg
+simpleStaticView builder (State state) =
+    let
+        contentId =
+            Id.content builder.id
+
+        triggerId =
+            Id.trigger builder.id
+
+        dataState =
+            if state.isOpen then
+                "open"
+            else
+                "closed"
+
+        triggerAttrs =
+            [ Attr.id triggerId
+            , Attr.attribute "aria-expanded" (KeyHandler.boolStr state.isOpen)
+            , Attr.attribute "aria-controls" contentId
+            , Attr.attribute "data-state" dataState
+            ]
+                ++ builder.htmlAttributes
+
+        contentAttrs =
+            [ Attr.id contentId
+            , Attr.attribute "role" "region"
+            , Attr.attribute "aria-labelledby" triggerId
+            , Attr.attribute "data-state" dataState
+            , if state.isOpen then
+                Attr.style "display" "block"
+              else
+                Attr.style "display" "none"
+            ]
+
+        defaultTrigger openState tAttrs =
+            Html.button tAttrs [ Html.text builder.triggerLabel ]
+
+        defaultContent cAttrs contentChildren =
+            Html.div cAttrs contentChildren
+
+        triggerRenderer =
+            Maybe.withDefault defaultTrigger builder.renderTrigger
+
+        contentRenderer =
+            Maybe.withDefault defaultContent builder.renderContent
+    in
+    Html.div []
+        [ triggerRenderer { isOpen = state.isOpen } triggerAttrs
+        , contentRenderer contentAttrs builder.children
+        ]
+
+
+{-| Set the trigger button label text in the simple API. -}
+simpleTriggerLabel : String -> SimpleAttribute msg
+simpleTriggerLabel label =
+    SimpleAttribute (\b -> { b | triggerLabel = label })
+
+
+{-| Set the collapsible children content in the simple API. -}
+simpleChildren : List (Html.Html msg) -> SimpleAttribute msg
+simpleChildren children =
+    SimpleAttribute (\b -> { b | children = children })
+
+
+{-| Mark the collapsible as disabled in the simple API. -}
+simpleDisabled : SimpleAttribute msg
+simpleDisabled =
+    SimpleAttribute (\b -> { b | disabled = True })
+
+
+{-| Set the message wrapper function in the simple API. This is required
+for the collapsible to be interactive. -}
+simpleOnMsg : (Msg -> msg) -> SimpleAttribute msg
+simpleOnMsg toMsg =
+    SimpleAttribute (\b -> { b | toMsg = Just toMsg })
+
+
+{-| Override the default trigger renderer in the simple API. -}
+simpleRenderTrigger : ({ isOpen : Bool } -> List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderTrigger render =
+    SimpleAttribute (\b -> { b | renderTrigger = Just render })
+
+
+{-| Override the default content renderer in the simple API. -}
+simpleRenderContent : (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderContent render =
+    SimpleAttribute (\b -> { b | renderContent = Just render })
+
+
+{-| Add raw HTML attributes in the simple API. -}
+simpleHtmlAttributes : List (Html.Attribute msg) -> SimpleAttribute msg
+simpleHtmlAttributes htmlAttrs =
+    SimpleAttribute (\b -> { b | htmlAttributes = b.htmlAttributes ++ htmlAttrs })

@@ -3,6 +3,12 @@ module Ui.Tooltip exposing
     , Config, ViewConfig, Placement(..)
     , init, update, view
     , isVisible
+    , SimpleAttribute
+    , simple
+    , simplePlacement, simpleTrigger
+    , simpleOnMsg
+    , simpleRenderTrigger, simpleRenderContent
+    , simpleHtmlAttributes
     )
 
 {-| Accessible tooltip implementing the WAI-ARIA Tooltip pattern.
@@ -29,6 +35,7 @@ import Html.Events as Events
 import Json.Decode as Decode
 import Ui.Internal.Id as Id
 import Ui.Internal.Keys as Keys
+import Ui.Internal.KeyHandler as KeyHandler
 
 
 -- TYPES
@@ -130,7 +137,8 @@ view config viewCfg (State state) =
             , Events.onMouseLeave (viewCfg.toMsg Hide)
             , Events.onFocus (viewCfg.toMsg Show)
             , Events.onBlur (viewCfg.toMsg Hide)
-            , escapeHandler viewCfg
+            , KeyHandler.preventDefaultOnKeyDown viewCfg.toMsg
+                [ ( Keys.escape, EscapePressed ) ]
             ]
 
         contentAttrs =
@@ -149,20 +157,6 @@ view config viewCfg (State state) =
         ]
 
 
-escapeHandler : ViewConfig msg -> Html.Attribute msg
-escapeHandler viewCfg =
-    Events.preventDefaultOn "keydown"
-        (Decode.field "keyCode" Decode.int
-            |> Decode.andThen
-                (\keyCode ->
-                    if keyCode == Keys.escape then
-                        Decode.succeed ( viewCfg.toMsg EscapePressed, True )
-                    else
-                        Decode.fail "Not escape"
-                )
-        )
-
-
 placementStr : Placement -> String
 placementStr placement =
     case placement of
@@ -170,3 +164,120 @@ placementStr placement =
         Bottom -> "bottom"
         Left -> "left"
         Right -> "right"
+
+
+-- BUILDER API
+
+
+{-| Opaque attribute for configuring the simple tooltip builder. -}
+type SimpleAttribute msg
+    = SimpleAttribute (TooltipBuilder msg -> TooltipBuilder msg)
+
+
+{-| Builder record holding all configuration for `simple`. -}
+type alias TooltipBuilder msg =
+    { id : String
+    , text : String
+    , trigger : Maybe (Html.Html msg)
+    , placement : Placement
+    , toMsg : Maybe (Msg -> msg)
+    , renderTrigger : Maybe (List (Html.Attribute msg) -> Html.Html msg)
+    , renderContent : Maybe (List (Html.Attribute msg) -> Html.Html msg)
+    , htmlAttributes : List (Html.Attribute msg)
+    }
+
+
+{-| Render a tooltip with sensible defaults. Positional arguments are
+the component `id` and the tooltip `text`. When a `simpleOnMsg` is
+provided the full interactive `view` is used; otherwise a static HTML
+representation with hidden tooltip text is rendered. -}
+simple : String -> String -> List (SimpleAttribute msg) -> State -> Html.Html msg
+simple id text attrs state =
+    let
+        defaultBuilder =
+            { id = id
+            , text = text
+            , trigger = Nothing
+            , placement = Top
+            , toMsg = Nothing
+            , renderTrigger = Nothing
+            , renderContent = Nothing
+            , htmlAttributes = []
+            }
+
+        builder =
+            List.foldl (\(SimpleAttribute fn) b -> fn b) defaultBuilder attrs
+
+        triggerRenderer =
+            Maybe.withDefault (\a -> Html.span a [ Maybe.withDefault (Html.text "") builder.trigger ]) builder.renderTrigger
+
+        contentRenderer =
+            Maybe.withDefault (\a -> Html.div a [ Html.text builder.text ]) builder.renderContent
+    in
+    case builder.toMsg of
+        Just wrap ->
+            let
+                config =
+                    { id = builder.id
+                    , placement = builder.placement
+                    }
+
+                viewCfg =
+                    { toMsg = wrap
+                    , trigger = triggerRenderer
+                    , content = contentRenderer
+                    }
+            in
+            view config viewCfg state
+
+        Nothing ->
+            let
+                tooltipId =
+                    Id.content builder.id
+            in
+            Html.div builder.htmlAttributes
+                [ triggerRenderer
+                    [ Attr.attribute "aria-describedby" tooltipId ]
+                , contentRenderer
+                    [ Attr.attribute "role" "tooltip"
+                    , Attr.id tooltipId
+                    , Attr.attribute "data-placement" (placementStr builder.placement)
+                    , Attr.style "visibility" "hidden"
+                    ]
+                ]
+
+
+{-| Set the tooltip placement. -}
+simplePlacement : Placement -> SimpleAttribute msg
+simplePlacement p =
+    SimpleAttribute (\b -> { b | placement = p })
+
+
+{-| Set the trigger element. -}
+simpleTrigger : Html.Html msg -> SimpleAttribute msg
+simpleTrigger t =
+    SimpleAttribute (\b -> { b | trigger = Just t })
+
+
+{-| Provide a message wrapper to enable interactive behaviour. -}
+simpleOnMsg : (Msg -> msg) -> SimpleAttribute msg
+simpleOnMsg wrap =
+    SimpleAttribute (\b -> { b | toMsg = Just wrap })
+
+
+{-| Override the trigger renderer. -}
+simpleRenderTrigger : (List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderTrigger fn =
+    SimpleAttribute (\b -> { b | renderTrigger = Just fn })
+
+
+{-| Override the content renderer. -}
+simpleRenderContent : (List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderContent fn =
+    SimpleAttribute (\b -> { b | renderContent = Just fn })
+
+
+{-| Add extra HTML attributes to the root element. -}
+simpleHtmlAttributes : List (Html.Attribute msg) -> SimpleAttribute msg
+simpleHtmlAttributes a =
+    SimpleAttribute (\b -> { b | htmlAttributes = b.htmlAttributes ++ a })

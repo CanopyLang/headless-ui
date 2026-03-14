@@ -1,0 +1,179 @@
+module Test.HoverCard exposing (main)
+
+import Ui.HoverCard as HoverCard
+import Html
+import Test exposing (Test, describe, test)
+import Expect
+
+
+main : Test
+main =
+    describe "Ui.HoverCard"
+        [ initTests
+        , updateTests
+        , queryTests
+        , viewTests
+        , simpleTests
+        ]
+
+
+sampleConfig : HoverCard.Config
+sampleConfig =
+    { id = "test-hovercard"
+    , closeOnEscape = True
+    }
+
+
+initTests : Test
+initTests =
+    describe "init"
+        [ test "starts closed" <| \_ ->
+            Expect.equal (HoverCard.isOpen (HoverCard.init sampleConfig)) False
+        ]
+
+
+updateTests : Test
+updateTests =
+    describe "update"
+        [ test "Show opens" <| \_ ->
+            let
+                ( state, _ ) = HoverCard.update HoverCard.Show (HoverCard.init sampleConfig)
+            in
+            Expect.equal (HoverCard.isOpen state) True
+        , test "Show produces Opened" <| \_ ->
+            let
+                ( _, outMsg ) = HoverCard.update HoverCard.Show (HoverCard.init sampleConfig)
+            in
+            Expect.equal outMsg (Just HoverCard.Opened)
+        , test "Show when already open produces Nothing" <| \_ ->
+            let
+                ( opened, _ ) = HoverCard.update HoverCard.Show (HoverCard.init sampleConfig)
+                ( _, outMsg ) = HoverCard.update HoverCard.Show opened
+            in
+            Expect.equal outMsg Nothing
+        , test "Hide closes" <| \_ ->
+            let
+                ( opened, _ ) = HoverCard.update HoverCard.Show (HoverCard.init sampleConfig)
+                ( state, _ ) = HoverCard.update HoverCard.Hide opened
+            in
+            Expect.equal (HoverCard.isOpen state) False
+        , test "Hide produces Closed" <| \_ ->
+            let
+                ( opened, _ ) = HoverCard.update HoverCard.Show (HoverCard.init sampleConfig)
+                ( _, outMsg ) = HoverCard.update HoverCard.Hide opened
+            in
+            Expect.equal outMsg (Just HoverCard.Closed)
+        , test "Hide when already closed produces Nothing" <| \_ ->
+            let
+                ( _, outMsg ) = HoverCard.update HoverCard.Hide (HoverCard.init sampleConfig)
+            in
+            Expect.equal outMsg Nothing
+        , test "DismissEscape closes when enabled" <| \_ ->
+            let
+                ( opened, _ ) = HoverCard.update HoverCard.Show (HoverCard.init sampleConfig)
+                ( state, _ ) = HoverCard.update HoverCard.DismissEscape opened
+            in
+            Expect.equal (HoverCard.isOpen state) False
+        , test "DismissEscape produces Closed when enabled" <| \_ ->
+            let
+                ( opened, _ ) = HoverCard.update HoverCard.Show (HoverCard.init sampleConfig)
+                ( _, outMsg ) = HoverCard.update HoverCard.DismissEscape opened
+            in
+            Expect.equal outMsg (Just HoverCard.Closed)
+        , test "DismissEscape does nothing when disabled" <| \_ ->
+            let
+                config = { sampleConfig | closeOnEscape = False }
+                ( opened, _ ) = HoverCard.update HoverCard.Show (HoverCard.init config)
+                ( state, _ ) = HoverCard.update HoverCard.DismissEscape opened
+            in
+            Expect.equal (HoverCard.isOpen state) True
+        , test "DismissEscape when closed produces Nothing" <| \_ ->
+            let
+                ( _, outMsg ) = HoverCard.update HoverCard.DismissEscape (HoverCard.init sampleConfig)
+            in
+            Expect.equal outMsg Nothing
+        ]
+
+
+queryTests : Test
+queryTests =
+    describe "queries"
+        [ test "isOpen returns False for closed" <| \_ ->
+            Expect.equal (HoverCard.isOpen (HoverCard.init sampleConfig)) False
+        , test "isOpen returns True for opened" <| \_ ->
+            let
+                ( opened, _ ) = HoverCard.update HoverCard.Show (HoverCard.init sampleConfig)
+            in
+            Expect.equal (HoverCard.isOpen opened) True
+        ]
+
+
+viewTests : Test
+viewTests =
+    describe "view"
+        [ test "closed hover card renders" <| \_ ->
+            let
+                _ = HoverCard.view sampleConfig sampleViewCfg (HoverCard.init sampleConfig)
+            in
+            Expect.pass
+        , test "open hover card renders" <| \_ ->
+            let
+                ( opened, _ ) = HoverCard.update HoverCard.Show (HoverCard.init sampleConfig)
+                _ = HoverCard.view sampleConfig sampleViewCfg opened
+            in
+            Expect.pass
+        , test "hover card with escape disabled renders" <| \_ ->
+            let
+                config = { sampleConfig | closeOnEscape = False }
+                ( opened, _ ) = HoverCard.update HoverCard.Show (HoverCard.init config)
+                _ = HoverCard.view config sampleViewCfg opened
+            in
+            Expect.pass
+        ]
+
+
+sampleViewCfg : HoverCard.ViewConfig String
+sampleViewCfg =
+    { toMsg = \_ -> "msg"
+    , trigger = \attrs -> Html.div attrs [ Html.text "Hover me" ]
+    , content = \attrs -> Html.div attrs [ Html.text "Card content" ]
+    }
+
+
+simpleTests : Test
+simpleTests =
+    describe "simple"
+        [ test "simple renders static (no toMsg)" <| \_ ->
+            let
+                state = HoverCard.init sampleConfig
+                _ = HoverCard.simple "test-hovercard"
+                        [ HoverCard.simpleTrigger (Html.text "Hover me")
+                        , HoverCard.simpleContent (Html.text "Card content")
+                        ]
+                        state
+            in
+            Expect.pass
+        , test "simple renders with onMsg" <| \_ ->
+            let
+                state = HoverCard.init sampleConfig
+                _ = HoverCard.simple "test-hovercard"
+                        [ HoverCard.simpleTrigger (Html.text "Hover me")
+                        , HoverCard.simpleContent (Html.text "Card content")
+                        , HoverCard.simpleOnMsg identity
+                        ]
+                        state
+            in
+            Expect.pass
+        , test "simple with noCloseOnEscape" <| \_ ->
+            let
+                state = HoverCard.init sampleConfig
+                _ = HoverCard.simple "test-hovercard"
+                        [ HoverCard.simpleTrigger (Html.text "Hover me")
+                        , HoverCard.simpleContent (Html.text "Card content")
+                        , HoverCard.simpleNoCloseOnEscape
+                        , HoverCard.simpleOnMsg identity
+                        ]
+                        state
+            in
+            Expect.pass
+        ]

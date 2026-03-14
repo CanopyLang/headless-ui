@@ -1,0 +1,85 @@
+module Test.Meter exposing (main)
+
+import Ui.Meter as Meter
+import Html
+import Test exposing (Test, describe, test)
+import Expect
+
+
+main : Test
+main =
+    describe "Ui.Meter"
+        [ simpleTests
+        , viewTests
+        ]
+
+
+simpleTests : Test
+simpleTests =
+    describe "simple"
+        [ test "simple renders" <| \_ ->
+            let
+                _ = Meter.simple "test-meter" "Disk usage" 50 []
+            in
+            Expect.pass
+        , test "simple with attributes" <| \_ ->
+            let
+                _ = Meter.simple "test-meter" "Disk usage" 73
+                        [ Meter.simpleMin 0
+                        , Meter.simpleMax 100
+                        , Meter.simpleValueText "73%"
+                        ]
+            in
+            Expect.pass
+        ]
+
+
+sampleViewCfg : Meter.ViewConfig msg
+sampleViewCfg =
+    { id = "test-meter"
+    , min = 0
+    , max = 100
+    , value = 50
+    , low = Nothing
+    , high = Nothing
+    , optimum = Nothing
+    , label = "Disk usage"
+    , valueText = Nothing
+    , content = \attrs -> Html.div attrs []
+    }
+
+
+viewTests : Test
+viewTests =
+    describe "view"
+        [ test "basic meter renders" <| \_ ->
+            let
+                _ = Meter.view sampleViewCfg
+            in
+            Expect.pass
+        , test "meter with low/high/optimum renders" <| \_ ->
+            let
+                _ = Meter.view
+                        { sampleViewCfg
+                            | low = Just 25
+                            , high = Just 75
+                            , optimum = Just 50
+                        }
+            in
+            Expect.pass
+        , test "meter with valueText renders" <| \_ ->
+            let
+                _ = Meter.view { sampleViewCfg | valueText = Just "50%" }
+            in
+            Expect.pass
+        , test "meter at min renders" <| \_ ->
+            let
+                _ = Meter.view { sampleViewCfg | value = 0 }
+            in
+            Expect.pass
+        , test "meter at max renders" <| \_ ->
+            let
+                _ = Meter.view { sampleViewCfg | value = 100 }
+            in
+            Expect.pass
+        ]

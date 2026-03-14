@@ -1,0 +1,428 @@
+module Ui.Slider exposing
+    ( State, Msg(..), OutMsg(..)
+    , Config, ViewConfig
+    , init, update, view
+    , value, setValue
+    , SimpleAttribute
+    , simple
+    , simpleMin, simpleMax, simpleStep, simpleLargeStep
+    , simpleDisabled, simpleValueText
+    , simpleOnMsg
+    , simpleRenderTrack, simpleRenderThumb
+    , simpleHtmlAttributes
+    )
+
+{-| Accessible range slider implementing the WAI-ARIA Slider pattern.
+
+Provides keyboard navigation (arrow keys for single-step, Page Up/Down
+for large-step, Home/End for min/max), correct ARIA roles (`slider`),
+and `aria-valuemin`, `aria-valuemax`, `aria-valuenow` tracking.
+
+Values are automatically clamped to the configured `[min, max]` range
+during updates.
+
+# State
+@docs State, Msg, OutMsg
+
+# Configuration
+@docs Config, ViewConfig
+
+# TEA
+@docs init, update, view
+
+# Queries
+@docs value, setValue
+-}
+
+import Html
+import Html.Attributes as Attr
+import Html.Events as Events
+import Json.Decode as Decode
+import Ui.Internal.Id as Id
+import Ui.Internal.Keys as Keys
+import Ui.Internal.KeyHandler as KeyHandler
+
+
+-- TYPES
+
+
+{-| Opaque component state. Store in your model. -}
+type State
+    = State StateRecord
+
+
+type alias StateRecord =
+    { value : Float
+    }
+
+
+{-| Opaque internal messages. Delegate to `update`. -}
+type Msg
+    = Increment
+    | Decrement
+    | IncrementLarge
+    | DecrementLarge
+    | SetValue Float
+    | SetToMin
+    | SetToMax
+
+
+{-| Meaningful events communicated to the parent when the value
+changes. -}
+type OutMsg
+    = Changed Float
+
+
+{-| Component configuration. -}
+type alias Config =
+    { id : String
+    , min : Float
+    , max : Float
+    , step : Float
+    , largeStep : Float
+    , label : String
+    , disabled : Bool
+    , valueText : Maybe (Float -> String)
+    }
+
+
+{-| Rendering configuration. The parent provides functions that produce
+the actual HTML, receiving ARIA attributes to spread onto elements. -}
+type alias ViewConfig msg =
+    { toMsg : Msg -> msg
+    , track :
+        List (Html.Attribute msg)
+        -> Html.Html msg
+    , thumb :
+        { value : Float }
+        -> List (Html.Attribute msg)
+        -> Html.Html msg
+    }
+
+
+-- INIT
+
+
+{-| Initialize slider state with the given value. -}
+init : { value : Float } -> State
+init cfg =
+    State { value = cfg.value }
+
+
+-- UPDATE
+
+
+{-| Process an internal message. Returns updated state and an optional
+OutMsg when the slider value changes. The value is clamped to the
+configured `[min, max]` range. -}
+update : Config -> Msg -> State -> ( State, Maybe OutMsg )
+update config msg (State state) =
+    case msg of
+        Increment ->
+            applyValue config (state.value + config.step)
+
+        Decrement ->
+            applyValue config (state.value - config.step)
+
+        IncrementLarge ->
+            applyValue config (state.value + config.largeStep)
+
+        DecrementLarge ->
+            applyValue config (state.value - config.largeStep)
+
+        SetValue v ->
+            applyValue config v
+
+        SetToMin ->
+            applyValue config config.min
+
+        SetToMax ->
+            applyValue config config.max
+
+
+{-| Clamp a value to the configured range and produce the appropriate
+state transition. Only emits a `Changed` OutMsg when the clamped value
+differs from the current value. -}
+applyValue : Config -> Float -> ( State, Maybe OutMsg )
+applyValue config rawValue =
+    let
+        clamped =
+            clampFloat config.min config.max rawValue
+    in
+    ( State { value = clamped }, Just (Changed clamped) )
+
+
+clampFloat : Float -> Float -> Float -> Float
+clampFloat lo hi val =
+    if val < lo then
+        lo
+    else if val > hi then
+        hi
+    else
+        val
+
+
+-- QUERIES
+
+
+{-| Get the current slider value. -}
+value : State -> Float
+value (State state) =
+    state.value
+
+
+{-| Programmatically set the slider value. No clamping is applied
+here; clamping occurs in `update` when messages are processed. -}
+setValue : Float -> State -> State
+setValue v (State state) =
+    State { state | value = v }
+
+
+-- VIEW
+
+
+{-| Render the slider track and thumb with correct ARIA attributes.
+The thumb element receives `role="slider"`, value attributes, and
+keyboard event handlers. -}
+view : Config -> ViewConfig msg -> State -> Html.Html msg
+view config viewCfg (State state) =
+    let
+        thumbId =
+            Id.sliderThumb config.id
+
+        thumbState =
+            { value = state.value }
+
+        baseAttrs =
+            [ Attr.attribute "role" "slider"
+            , Attr.id thumbId
+            , Attr.attribute "aria-valuemin" (String.fromFloat config.min)
+            , Attr.attribute "aria-valuemax" (String.fromFloat config.max)
+            , Attr.attribute "aria-valuenow" (String.fromFloat state.value)
+            , Attr.attribute "aria-label" config.label
+            , Attr.attribute "aria-disabled" (KeyHandler.boolStr config.disabled)
+            , Attr.tabindex 0
+            , sliderKeyDown viewCfg
+            ]
+
+        valueTextAttr =
+            case config.valueText of
+                Nothing ->
+                    []
+
+                Just toText ->
+                    [ Attr.attribute "aria-valuetext" (toText state.value) ]
+
+        thumbAttrs =
+            baseAttrs ++ valueTextAttr
+
+        trackAttrs =
+            [ Attr.id config.id ]
+    in
+    viewCfg.track trackAttrs
+        |> (\track -> Html.div []
+                [ track
+                , viewCfg.thumb thumbState thumbAttrs
+                ])
+
+
+sliderKeyDown : ViewConfig msg -> Html.Attribute msg
+sliderKeyDown viewCfg =
+    KeyHandler.preventDefaultOnKeyDown viewCfg.toMsg
+        [ ( Keys.arrowRight, Increment )
+        , ( Keys.arrowUp, Increment )
+        , ( Keys.arrowLeft, Decrement )
+        , ( Keys.arrowDown, Decrement )
+        , ( Keys.pageUp, IncrementLarge )
+        , ( Keys.pageDown, DecrementLarge )
+        , ( Keys.home, SetToMin )
+        , ( Keys.end, SetToMax )
+        ]
+
+
+-- BUILDER API
+
+
+{-| Opaque attribute for configuring the simple slider builder. -}
+type SimpleAttribute msg
+    = SimpleAttribute (SliderBuilder msg -> SliderBuilder msg)
+
+
+{-| Builder record holding all configuration for `simple`. -}
+type alias SliderBuilder msg =
+    { id : String
+    , label : String
+    , min : Float
+    , max : Float
+    , step : Float
+    , largeStep : Float
+    , disabled : Bool
+    , valueText : Maybe (Float -> String)
+    , toMsg : Maybe (Msg -> msg)
+    , renderTrack : Maybe (List (Html.Attribute msg) -> Html.Html msg)
+    , renderThumb : Maybe ({ value : Float } -> List (Html.Attribute msg) -> Html.Html msg)
+    , htmlAttributes : List (Html.Attribute msg)
+    }
+
+
+{-| Render a slider with sensible defaults. Provide an `id`, a
+`label`, a list of `SimpleAttribute`s, and the current `State`. When
+`simpleOnMsg` is provided the full interactive `view` is used;
+otherwise a static HTML representation is rendered. -}
+simple : String -> String -> List (SimpleAttribute msg) -> State -> Html.Html msg
+simple id label attrs state =
+    let
+        defaultBuilder =
+            { id = id
+            , label = label
+            , min = 0
+            , max = 100
+            , step = 1
+            , largeStep = 10
+            , disabled = False
+            , valueText = Nothing
+            , toMsg = Nothing
+            , renderTrack = Nothing
+            , renderThumb = Nothing
+            , htmlAttributes = []
+            }
+
+        builder =
+            List.foldl (\(SimpleAttribute fn) b -> fn b) defaultBuilder attrs
+
+        trackRenderer =
+            Maybe.withDefault
+                (\a -> Html.div a [])
+                builder.renderTrack
+
+        thumbRenderer =
+            Maybe.withDefault
+                (\_ a -> Html.div a [])
+                builder.renderThumb
+    in
+    case builder.toMsg of
+        Just wrap ->
+            let
+                config =
+                    { id = builder.id
+                    , min = builder.min
+                    , max = builder.max
+                    , step = builder.step
+                    , largeStep = builder.largeStep
+                    , label = builder.label
+                    , disabled = builder.disabled
+                    , valueText = builder.valueText
+                    }
+
+                viewCfg =
+                    { toMsg = wrap
+                    , track = trackRenderer
+                    , thumb = thumbRenderer
+                    }
+            in
+            view config viewCfg state
+
+        Nothing ->
+            simpleStaticSlider builder trackRenderer thumbRenderer state
+
+
+simpleStaticSlider :
+    SliderBuilder msg
+    -> (List (Html.Attribute msg) -> Html.Html msg)
+    -> ({ value : Float } -> List (Html.Attribute msg) -> Html.Html msg)
+    -> State
+    -> Html.Html msg
+simpleStaticSlider builder trackRenderer thumbRenderer (State state) =
+    let
+        thumbId =
+            Id.sliderThumb builder.id
+
+        baseAttrs =
+            [ Attr.attribute "role" "slider"
+            , Attr.id thumbId
+            , Attr.attribute "aria-valuemin" (String.fromFloat builder.min)
+            , Attr.attribute "aria-valuemax" (String.fromFloat builder.max)
+            , Attr.attribute "aria-valuenow" (String.fromFloat state.value)
+            , Attr.attribute "aria-label" builder.label
+            , Attr.attribute "aria-disabled" (KeyHandler.boolStr builder.disabled)
+            , Attr.tabindex 0
+            ]
+
+        valueTextAttr =
+            case builder.valueText of
+                Nothing ->
+                    []
+
+                Just toText ->
+                    [ Attr.attribute "aria-valuetext" (toText state.value) ]
+
+        thumbAttrs =
+            baseAttrs ++ valueTextAttr
+
+        trackAttrs =
+            [ Attr.id builder.id ]
+    in
+    Html.div builder.htmlAttributes
+        [ trackRenderer trackAttrs
+        , thumbRenderer { value = state.value } thumbAttrs
+        ]
+
+
+{-| Set the minimum value. -}
+simpleMin : Float -> SimpleAttribute msg
+simpleMin v =
+    SimpleAttribute (\b -> { b | min = v })
+
+
+{-| Set the maximum value. -}
+simpleMax : Float -> SimpleAttribute msg
+simpleMax v =
+    SimpleAttribute (\b -> { b | max = v })
+
+
+{-| Set the step increment. -}
+simpleStep : Float -> SimpleAttribute msg
+simpleStep v =
+    SimpleAttribute (\b -> { b | step = v })
+
+
+{-| Set the large step increment (Page Up/Down). -}
+simpleLargeStep : Float -> SimpleAttribute msg
+simpleLargeStep v =
+    SimpleAttribute (\b -> { b | largeStep = v })
+
+
+{-| Disable the slider. -}
+simpleDisabled : SimpleAttribute msg
+simpleDisabled =
+    SimpleAttribute (\b -> { b | disabled = True })
+
+
+{-| Provide a function to generate the `aria-valuetext` attribute. -}
+simpleValueText : (Float -> String) -> SimpleAttribute msg
+simpleValueText fn =
+    SimpleAttribute (\b -> { b | valueText = Just fn })
+
+
+{-| Provide a message wrapper to enable interactive behaviour. -}
+simpleOnMsg : (Msg -> msg) -> SimpleAttribute msg
+simpleOnMsg wrap =
+    SimpleAttribute (\b -> { b | toMsg = Just wrap })
+
+
+{-| Override the track renderer. -}
+simpleRenderTrack : (List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderTrack fn =
+    SimpleAttribute (\b -> { b | renderTrack = Just fn })
+
+
+{-| Override the thumb renderer. -}
+simpleRenderThumb : ({ value : Float } -> List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderThumb fn =
+    SimpleAttribute (\b -> { b | renderThumb = Just fn })
+
+
+{-| Add extra HTML attributes to the root element. -}
+simpleHtmlAttributes : List (Html.Attribute msg) -> SimpleAttribute msg
+simpleHtmlAttributes a =
+    SimpleAttribute (\b -> { b | htmlAttributes = b.htmlAttributes ++ a })

@@ -1,0 +1,232 @@
+module Test.Combobox exposing (main)
+
+import Ui.Combobox as Combobox
+import Html
+import Test exposing (Test, describe, test)
+import Expect
+
+
+main : Test
+main =
+    describe "Ui.Combobox"
+        [ initTests
+        , updateTests
+        , navigationTests
+        , selectionTests
+        , viewTests
+        , simpleTests
+        ]
+
+
+sampleOptions : List (Combobox.Option String)
+sampleOptions =
+    [ { value = "Apple", label = "Apple", disabled = False }
+    , { value = "Banana", label = "Banana", disabled = False }
+    , { value = "Cherry", label = "Cherry", disabled = True }
+    ]
+
+
+sampleConfig : Combobox.Config String
+sampleConfig =
+    { id = "test-combobox"
+    , options = sampleOptions
+    , toLabel = identity
+    , placeholder = "Search..."
+    }
+
+
+initTests : Test
+initTests =
+    describe "init"
+        [ test "starts closed" <| \_ ->
+            Expect.equal (Combobox.isOpen (Combobox.init sampleConfig)) False
+        , test "inputValue is empty" <| \_ ->
+            Expect.equal (Combobox.inputValue (Combobox.init sampleConfig)) ""
+        ]
+
+
+updateTests : Test
+updateTests =
+    describe "update"
+        [ test "OpenList opens" <| \_ ->
+            let
+                ( state, _ ) = Combobox.update sampleConfig Combobox.OpenList (Combobox.init sampleConfig)
+            in
+            Expect.equal (Combobox.isOpen state) True
+        , test "OpenList produces Opened" <| \_ ->
+            let
+                ( _, outMsg ) = Combobox.update sampleConfig Combobox.OpenList (Combobox.init sampleConfig)
+            in
+            Expect.equal outMsg (Just Combobox.Opened)
+        , test "CloseList closes" <| \_ ->
+            let
+                ( opened, _ ) = Combobox.update sampleConfig Combobox.OpenList (Combobox.init sampleConfig)
+                ( state, _ ) = Combobox.update sampleConfig Combobox.CloseList opened
+            in
+            Expect.equal (Combobox.isOpen state) False
+        , test "CloseList produces Closed" <| \_ ->
+            let
+                ( opened, _ ) = Combobox.update sampleConfig Combobox.OpenList (Combobox.init sampleConfig)
+                ( _, outMsg ) = Combobox.update sampleConfig Combobox.CloseList opened
+            in
+            Expect.equal outMsg (Just Combobox.Closed)
+        , test "SetInput changes input value" <| \_ ->
+            let
+                ( state, _ ) = Combobox.update sampleConfig (Combobox.SetInput "ban") (Combobox.init sampleConfig)
+            in
+            Expect.equal (Combobox.inputValue state) "ban"
+        , test "SetInput produces InputChanged" <| \_ ->
+            let
+                ( _, outMsg ) = Combobox.update sampleConfig (Combobox.SetInput "ban") (Combobox.init sampleConfig)
+            in
+            Expect.equal outMsg (Just (Combobox.InputChanged "ban"))
+        ]
+
+
+navigationTests : Test
+navigationTests =
+    describe "navigation"
+        [ test "MoveDown increments activeIndex" <| \_ ->
+            let
+                ( opened, _ ) = Combobox.update sampleConfig Combobox.OpenList (Combobox.init sampleConfig)
+                ( state, _ ) = Combobox.update sampleConfig Combobox.MoveDown opened
+            in
+            Expect.equal (Combobox.activeIndex state) 1
+        , test "MoveDown wraps around" <| \_ ->
+            let
+                ( opened, _ ) = Combobox.update sampleConfig Combobox.OpenList (Combobox.init sampleConfig)
+                ( s1, _ ) = Combobox.update sampleConfig Combobox.MoveDown opened
+                ( s2, _ ) = Combobox.update sampleConfig Combobox.MoveDown s1
+                ( s3, _ ) = Combobox.update sampleConfig Combobox.MoveDown s2
+            in
+            Expect.equal (Combobox.activeIndex s3) 0
+        , test "MoveUp decrements" <| \_ ->
+            let
+                ( opened, _ ) = Combobox.update sampleConfig Combobox.OpenList (Combobox.init sampleConfig)
+                ( s1, _ ) = Combobox.update sampleConfig Combobox.MoveDown opened
+                ( state, _ ) = Combobox.update sampleConfig Combobox.MoveUp s1
+            in
+            Expect.equal (Combobox.activeIndex state) 0
+        , test "MoveUp wraps to end" <| \_ ->
+            let
+                ( opened, _ ) = Combobox.update sampleConfig Combobox.OpenList (Combobox.init sampleConfig)
+                ( state, _ ) = Combobox.update sampleConfig Combobox.MoveUp opened
+            in
+            Expect.equal (Combobox.activeIndex state) 2
+        , test "MoveFirst goes to 0" <| \_ ->
+            let
+                ( opened, _ ) = Combobox.update sampleConfig Combobox.OpenList (Combobox.init sampleConfig)
+                ( s1, _ ) = Combobox.update sampleConfig Combobox.MoveDown opened
+                ( state, _ ) = Combobox.update sampleConfig Combobox.MoveFirst s1
+            in
+            Expect.equal (Combobox.activeIndex state) 0
+        , test "MoveLast goes to last" <| \_ ->
+            let
+                ( state, _ ) = Combobox.update sampleConfig Combobox.MoveLast (Combobox.init sampleConfig)
+            in
+            Expect.equal (Combobox.activeIndex state) 2
+        ]
+
+
+selectionTests : Test
+selectionTests =
+    describe "selection"
+        [ test "SelectActive selects active option" <| \_ ->
+            let
+                ( opened, _ ) = Combobox.update sampleConfig Combobox.OpenList (Combobox.init sampleConfig)
+                ( _, outMsg ) = Combobox.update sampleConfig Combobox.SelectActive opened
+            in
+            Expect.equal outMsg (Just (Combobox.Selected "Apple"))
+        , test "SelectActive produces Selected" <| \_ ->
+            let
+                ( opened, _ ) = Combobox.update sampleConfig Combobox.OpenList (Combobox.init sampleConfig)
+                ( s1, _ ) = Combobox.update sampleConfig Combobox.MoveDown opened
+                ( _, outMsg ) = Combobox.update sampleConfig Combobox.SelectActive s1
+            in
+            Expect.equal outMsg (Just (Combobox.Selected "Banana"))
+        , test "SelectActive closes list" <| \_ ->
+            let
+                ( opened, _ ) = Combobox.update sampleConfig Combobox.OpenList (Combobox.init sampleConfig)
+                ( state, _ ) = Combobox.update sampleConfig Combobox.SelectActive opened
+            in
+            Expect.equal (Combobox.isOpen state) False
+        , test "SelectActive on disabled does nothing" <| \_ ->
+            let
+                ( opened, _ ) = Combobox.update sampleConfig Combobox.OpenList (Combobox.init sampleConfig)
+                ( s1, _ ) = Combobox.update sampleConfig Combobox.MoveDown opened
+                ( s2, _ ) = Combobox.update sampleConfig Combobox.MoveDown s1
+                ( _, outMsg ) = Combobox.update sampleConfig Combobox.SelectActive s2
+            in
+            Expect.equal outMsg Nothing
+        , test "SelectIndex selects specific index" <| \_ ->
+            let
+                ( _, outMsg ) = Combobox.update sampleConfig (Combobox.SelectIndex 1) (Combobox.init sampleConfig)
+            in
+            Expect.equal outMsg (Just (Combobox.Selected "Banana"))
+        ]
+
+
+sampleViewCfg : Combobox.ViewConfig String String
+sampleViewCfg =
+    { toMsg = \_ -> "msg"
+    , input = \state attrs -> Html.input attrs []
+    , listbox = \attrs children -> Html.ul attrs children
+    , option = \opt state attrs -> Html.li attrs [ Html.text opt.label ]
+    }
+
+
+viewTests : Test
+viewTests =
+    describe "view"
+        [ test "view closed renders" <| \_ ->
+            let
+                _ = Combobox.view sampleConfig sampleViewCfg (Combobox.init sampleConfig)
+            in
+            Expect.pass
+        , test "view open renders" <| \_ ->
+            let
+                ( opened, _ ) = Combobox.update sampleConfig Combobox.OpenList (Combobox.init sampleConfig)
+                _ = Combobox.view sampleConfig sampleViewCfg opened
+            in
+            Expect.pass
+        ]
+
+
+simpleTests : Test
+simpleTests =
+    describe "simple"
+        [ test "simple renders static (no toMsg)" <| \_ ->
+            let
+                state = Combobox.init sampleConfig
+                _ = Combobox.simple "test-combobox" identity
+                        [ Combobox.simpleOption "Apple" "Apple"
+                        , Combobox.simpleOption "Banana" "Banana"
+                        ]
+                        state
+            in
+            Expect.pass
+        , test "simple renders with onMsg" <| \_ ->
+            let
+                state = Combobox.init sampleConfig
+                _ = Combobox.simple "test-combobox" identity
+                        [ Combobox.simpleOption "Apple" "Apple"
+                        , Combobox.simpleOption "Banana" "Banana"
+                        , Combobox.simpleOnMsg identity
+                        ]
+                        state
+            in
+            Expect.pass
+        , test "simple with attributes" <| \_ ->
+            let
+                state = Combobox.init sampleConfig
+                _ = Combobox.simple "test-combobox" identity
+                        [ Combobox.simpleOption "Apple" "Apple"
+                        , Combobox.simpleOption "Banana" "Banana"
+                        , Combobox.simpleOptionDisabled "Cherry" "Cherry"
+                        , Combobox.simplePlaceholder "Search..."
+                        , Combobox.simpleOnMsg identity
+                        ]
+                        state
+            in
+            Expect.pass
+        ]

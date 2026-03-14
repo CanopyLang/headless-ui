@@ -1,0 +1,173 @@
+module Test.RadioGroup exposing (main)
+
+import Ui.RadioGroup as RadioGroup
+import Html
+import Test exposing (Test, describe, test)
+import Expect
+
+
+main : Test
+main =
+    describe "Ui.RadioGroup"
+        [ initTests
+        , updateTests
+        , queryTests
+        , viewTests
+        , simpleTests
+        ]
+
+
+sampleOptions : List (RadioGroup.Option String)
+sampleOptions =
+    [ { value = "r", label = "Red", disabled = False }
+    , { value = "g", label = "Green", disabled = False }
+    , { value = "b", label = "Blue", disabled = False }
+    ]
+
+
+sampleConfig : RadioGroup.Config String
+sampleConfig =
+    { id = "test-radio"
+    , options = sampleOptions
+    , orientation = RadioGroup.Horizontal
+    , disabled = False
+    }
+
+
+initTests : Test
+initTests =
+    describe "init"
+        [ test "init with selected 0 returns Just r" <| \_ ->
+            Expect.equal (RadioGroup.selectedValue sampleConfig (RadioGroup.init { selected = 0 })) (Just "r")
+        , test "init with selected 1 returns Just g" <| \_ ->
+            Expect.equal (RadioGroup.selectedValue sampleConfig (RadioGroup.init { selected = 1 })) (Just "g")
+        ]
+
+
+updateTests : Test
+updateTests =
+    describe "update"
+        [ test "SelectOption 1 selects green" <| \_ ->
+            let
+                ( state, _ ) = RadioGroup.update sampleConfig (RadioGroup.SelectOption 1) (RadioGroup.init { selected = 0 })
+            in
+            Expect.equal (RadioGroup.selectedValue sampleConfig state) (Just "g")
+        , test "SelectOption produces Selected outMsg" <| \_ ->
+            let
+                ( _, outMsg ) = RadioGroup.update sampleConfig (RadioGroup.SelectOption 1) (RadioGroup.init { selected = 0 })
+            in
+            Expect.equal outMsg (Just (RadioGroup.Selected "g"))
+        , test "MoveNext moves to next" <| \_ ->
+            let
+                ( state, _ ) = RadioGroup.update sampleConfig RadioGroup.MoveNext (RadioGroup.init { selected = 0 })
+            in
+            Expect.equal (RadioGroup.selectedValue sampleConfig state) (Just "g")
+        , test "MoveNext wraps around from last" <| \_ ->
+            let
+                ( state, _ ) = RadioGroup.update sampleConfig RadioGroup.MoveNext (RadioGroup.init { selected = 2 })
+            in
+            Expect.equal (RadioGroup.selectedValue sampleConfig state) (Just "r")
+        , test "MovePrev moves to previous" <| \_ ->
+            let
+                ( state, _ ) = RadioGroup.update sampleConfig RadioGroup.MovePrev (RadioGroup.init { selected = 1 })
+            in
+            Expect.equal (RadioGroup.selectedValue sampleConfig state) (Just "r")
+        , test "MovePrev wraps from first to last" <| \_ ->
+            let
+                ( state, _ ) = RadioGroup.update sampleConfig RadioGroup.MovePrev (RadioGroup.init { selected = 0 })
+            in
+            Expect.equal (RadioGroup.selectedValue sampleConfig state) (Just "b")
+        , test "MoveFirst goes to 0" <| \_ ->
+            let
+                ( state, _ ) = RadioGroup.update sampleConfig RadioGroup.MoveFirst (RadioGroup.init { selected = 2 })
+            in
+            Expect.equal (RadioGroup.selectedValue sampleConfig state) (Just "r")
+        , test "MoveLast goes to last" <| \_ ->
+            let
+                ( state, _ ) = RadioGroup.update sampleConfig RadioGroup.MoveLast (RadioGroup.init { selected = 0 })
+            in
+            Expect.equal (RadioGroup.selectedValue sampleConfig state) (Just "b")
+        , test "FocusOption produces no outMsg" <| \_ ->
+            let
+                ( _, outMsg ) = RadioGroup.update sampleConfig (RadioGroup.FocusOption 1) (RadioGroup.init { selected = 0 })
+            in
+            Expect.equal outMsg Nothing
+        ]
+
+
+queryTests : Test
+queryTests =
+    describe "queries"
+        [ test "selectedValue with valid index" <| \_ ->
+            Expect.equal (RadioGroup.selectedValue sampleConfig (RadioGroup.init { selected = 0 })) (Just "r")
+        , test "selectedValue with out-of-range index" <| \_ ->
+            Expect.equal (RadioGroup.selectedValue sampleConfig (RadioGroup.init { selected = 99 })) Nothing
+        ]
+
+
+sampleViewCfg : RadioGroup.ViewConfig String String
+sampleViewCfg =
+    { toMsg = \_ -> "msg"
+    , group = \attrs children -> Html.div attrs children
+    , option = \opt state attrs -> Html.div attrs [ Html.text opt.label ]
+    , label = \text -> Html.span [] [ Html.text text ]
+    }
+
+
+viewTests : Test
+viewTests =
+    describe "view"
+        [ test "view renders" <| \_ ->
+            let
+                _ = RadioGroup.view sampleConfig sampleViewCfg (RadioGroup.init { selected = 0 })
+            in
+            Expect.pass
+        , test "view with Vertical orientation" <| \_ ->
+            let
+                config = { sampleConfig | orientation = RadioGroup.Vertical }
+                _ = RadioGroup.view config sampleViewCfg (RadioGroup.init { selected = 0 })
+            in
+            Expect.pass
+        ]
+
+
+simpleTests : Test
+simpleTests =
+    describe "simple"
+        [ test "simple renders static (no toMsg)" <| \_ ->
+            let
+                state = RadioGroup.init { selected = 0 }
+                _ = RadioGroup.simple "test-radio" "Colors"
+                        [ RadioGroup.simpleOption "r" "Red"
+                        , RadioGroup.simpleOption "g" "Green"
+                        , RadioGroup.simpleOption "b" "Blue"
+                        ]
+                        state
+            in
+            Expect.pass
+        , test "simple renders with onMsg" <| \_ ->
+            let
+                state = RadioGroup.init { selected = 0 }
+                _ = RadioGroup.simple "test-radio" "Colors"
+                        [ RadioGroup.simpleOption "r" "Red"
+                        , RadioGroup.simpleOption "g" "Green"
+                        , RadioGroup.simpleOnMsg identity
+                        ]
+                        state
+            in
+            Expect.pass
+        , test "simple with attributes" <| \_ ->
+            let
+                state = RadioGroup.init { selected = 0 }
+                _ = RadioGroup.simple "test-radio" "Colors"
+                        [ RadioGroup.simpleOption "r" "Red"
+                        , RadioGroup.simpleOption "g" "Green"
+                        , RadioGroup.simpleOptionDisabled "b" "Blue"
+                        , RadioGroup.simpleOrientation RadioGroup.Vertical
+                        , RadioGroup.simpleDisabled
+                        , RadioGroup.simpleOnMsg identity
+                        ]
+                        state
+            in
+            Expect.pass
+        ]

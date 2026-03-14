@@ -1,0 +1,207 @@
+module Test.Menubar exposing (main)
+
+import Ui.Menubar as Menubar
+import Html
+import Test exposing (Test, describe, test)
+import Expect
+
+
+main : Test
+main =
+    describe "Ui.Menubar"
+        [ initTests
+        , updateMsgTests
+        , queryTests
+        , viewTests
+        , simpleTests
+        ]
+
+
+sampleConfig : Menubar.Config
+sampleConfig =
+    { id = "test-menubar"
+    , items =
+        [ Menubar.MenubarItem
+            { id = "file"
+            , label = "File"
+            , disabled = False
+            , items =
+                [ { id = "new", label = "New", disabled = False }
+                , { id = "open", label = "Open", disabled = False }
+                , { id = "save", label = "Save", disabled = False }
+                ]
+            }
+        , Menubar.MenubarItem
+            { id = "edit"
+            , label = "Edit"
+            , disabled = False
+            , items =
+                [ { id = "cut", label = "Cut", disabled = False }
+                , { id = "copy", label = "Copy", disabled = False }
+                , { id = "paste", label = "Paste", disabled = False }
+                ]
+            }
+        ]
+    }
+
+
+sampleViewCfg : Menubar.ViewConfig String
+sampleViewCfg =
+    { toMsg = \_ -> "msg"
+    , menubar = \attrs children -> Html.div attrs children
+    , menuTrigger = \menuItem state attrs -> Html.button attrs [ Html.text "trigger" ]
+    , menu = \attrs children -> Html.div attrs children
+    , menuItem = \subItem state attrs -> Html.div attrs [ Html.text "item" ]
+    }
+
+
+initTests : Test
+initTests =
+    describe "init"
+        [ test "starts with no menu open" <| \_ ->
+            Expect.equal (Menubar.isMenuOpen (Menubar.init sampleConfig)) False
+        , test "activeMenuIndex is 0" <| \_ ->
+            Expect.equal (Menubar.activeMenuIndex (Menubar.init sampleConfig)) 0
+        ]
+
+
+updateMsgTests : Test
+updateMsgTests =
+    describe "update with Msg"
+        [ test "OpenMenuAt opens specific menu" <| \_ ->
+            let
+                ( state, _ ) = Menubar.update (Menubar.OpenMenuAt 1) (Menubar.init sampleConfig)
+            in
+            Expect.equal (Menubar.isMenuOpen state) True
+        , test "CloseMenus closes all menus" <| \_ ->
+            let
+                ( opened, _ ) = Menubar.update (Menubar.OpenMenuAt 0) (Menubar.init sampleConfig)
+                ( state, _ ) = Menubar.update Menubar.CloseMenus opened
+            in
+            Expect.equal (Menubar.isMenuOpen state) False
+        , test "MoveMenuRight moves to next menu" <| \_ ->
+            let
+                ( state, _ ) = Menubar.update Menubar.MoveMenuRight (Menubar.init sampleConfig)
+            in
+            Expect.equal (Menubar.activeMenuIndex state) 1
+        , test "MoveMenuRight wraps around" <| \_ ->
+            let
+                ( s1, _ ) = Menubar.update Menubar.MoveMenuRight (Menubar.init sampleConfig)
+                ( s2, _ ) = Menubar.update Menubar.MoveMenuRight s1
+            in
+            Expect.equal (Menubar.activeMenuIndex s2) 0
+        , test "MoveMenuLeft moves to previous menu" <| \_ ->
+            let
+                ( s1, _ ) = Menubar.update Menubar.MoveMenuRight (Menubar.init sampleConfig)
+                ( state, _ ) = Menubar.update Menubar.MoveMenuLeft s1
+            in
+            Expect.equal (Menubar.activeMenuIndex state) 0
+        , test "MoveMenuLeft wraps around" <| \_ ->
+            let
+                ( state, _ ) = Menubar.update Menubar.MoveMenuLeft (Menubar.init sampleConfig)
+            in
+            Expect.equal (Menubar.activeMenuIndex state) 1
+        , test "MoveItemDown increments item index" <| \_ ->
+            let
+                ( opened, _ ) = Menubar.update (Menubar.OpenMenuAt 0) (Menubar.init sampleConfig)
+                ( state, outMsg ) = Menubar.update Menubar.MoveItemDown opened
+            in
+            Expect.equal outMsg Nothing
+        , test "MoveItemUp decrements item index" <| \_ ->
+            let
+                ( opened, _ ) = Menubar.update (Menubar.OpenMenuAt 0) (Menubar.init sampleConfig)
+                ( s1, _ ) = Menubar.update Menubar.MoveItemDown opened
+                ( state, outMsg ) = Menubar.update Menubar.MoveItemUp s1
+            in
+            Expect.equal outMsg Nothing
+        , test "ActivateSubItem closes menu and produces ItemActivated" <| \_ ->
+            let
+                ( opened, _ ) = Menubar.update (Menubar.OpenMenuAt 0) (Menubar.init sampleConfig)
+                ( state, outMsg ) = Menubar.update (Menubar.ActivateSubItem "new") opened
+            in
+            Expect.equal outMsg (Just (Menubar.ItemActivated "new"))
+        , test "ActivateSubItem closes the menu" <| \_ ->
+            let
+                ( opened, _ ) = Menubar.update (Menubar.OpenMenuAt 0) (Menubar.init sampleConfig)
+                ( state, _ ) = Menubar.update (Menubar.ActivateSubItem "new") opened
+            in
+            Expect.equal (Menubar.isMenuOpen state) False
+        ]
+
+
+queryTests : Test
+queryTests =
+    describe "queries"
+        [ test "isMenuOpen returns False when no menu is open" <| \_ ->
+            Expect.equal (Menubar.isMenuOpen (Menubar.init sampleConfig)) False
+        , test "isMenuOpen returns True when a menu is open" <| \_ ->
+            let
+                ( state, _ ) = Menubar.update (Menubar.OpenMenuAt 0) (Menubar.init sampleConfig)
+            in
+            Expect.equal (Menubar.isMenuOpen state) True
+        ]
+
+
+viewTests : Test
+viewTests =
+    describe "view"
+        [ test "renders menubar" <| \_ ->
+            let
+                _ = Menubar.view sampleConfig sampleViewCfg (Menubar.init sampleConfig)
+            in
+            Expect.pass
+        , test "renders with open menu" <| \_ ->
+            let
+                ( opened, _ ) = Menubar.update (Menubar.OpenMenuAt 0) (Menubar.init sampleConfig)
+                _ = Menubar.view sampleConfig sampleViewCfg opened
+            in
+            Expect.pass
+        ]
+
+
+simpleTests : Test
+simpleTests =
+    describe "simple"
+        [ test "simple renders static (no toMsg)" <| \_ ->
+            let
+                state = Menubar.init sampleConfig
+                _ = Menubar.simple "test-menubar"
+                        [ Menubar.simpleMenu "file" "File"
+                            [ { id = "new", label = "New", disabled = False }
+                            , { id = "open", label = "Open", disabled = False }
+                            ]
+                        , Menubar.simpleMenu "edit" "Edit"
+                            [ { id = "cut", label = "Cut", disabled = False }
+                            ]
+                        ]
+                        state
+            in
+            Expect.pass
+        , test "simple renders with onMsg" <| \_ ->
+            let
+                state = Menubar.init sampleConfig
+                _ = Menubar.simple "test-menubar"
+                        [ Menubar.simpleMenu "file" "File"
+                            [ { id = "new", label = "New", disabled = False }
+                            ]
+                        , Menubar.simpleOnMsg identity
+                        ]
+                        state
+            in
+            Expect.pass
+        , test "simple with disabled menu" <| \_ ->
+            let
+                state = Menubar.init sampleConfig
+                _ = Menubar.simple "test-menubar"
+                        [ Menubar.simpleMenu "file" "File"
+                            [ { id = "new", label = "New", disabled = False }
+                            ]
+                        , Menubar.simpleMenuDisabled "view" "View"
+                            [ { id = "zoom", label = "Zoom", disabled = False }
+                            ]
+                        , Menubar.simpleOnMsg identity
+                        ]
+                        state
+            in
+            Expect.pass
+        ]

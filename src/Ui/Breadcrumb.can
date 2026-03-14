@@ -1,0 +1,247 @@
+module Ui.Breadcrumb exposing
+    ( Item, view
+    , SimpleAttribute, BreadcrumbItem
+    , simple
+    , simpleItem, simpleCurrentItem, simpleSeparator, simpleHtmlAttributes
+    )
+
+{-| Stateless accessible breadcrumb navigation implementing the WAI-ARIA
+breadcrumb pattern.
+
+Renders a `nav` landmark with `aria-label="Breadcrumb"` containing an
+ordered list of navigation items. The current page is marked with
+`aria-current="page"`. Separators are inserted between items
+automatically.
+
+The caller controls visual rendering via the `renderItem` function,
+which receives the item data, its current-page status, and the computed
+ARIA attributes.
+
+# Types
+@docs Item
+
+# View
+@docs view
+-}
+
+import Html
+import Html.Attributes as Attr
+import Ui.Internal.Id as Id
+
+
+-- TYPES
+
+
+{-| A single breadcrumb navigation item.
+
+  - `label` -- display text for the breadcrumb
+  - `href` -- optional link target; `Nothing` for non-navigable items
+  - `isCurrent` -- whether this item represents the current page
+-}
+type alias Item =
+    { label : String
+    , href : Maybe String
+    , isCurrent : Bool
+    }
+
+
+-- VIEW
+
+
+{-| Render an accessible breadcrumb navigation bar.
+
+  - `id` -- unique identifier for the `nav` element
+  - `items` -- ordered list of breadcrumb items from root to current
+  - `renderItem` -- function that produces the visual HTML for each item,
+    receiving the item, its current-page status, and ARIA attributes
+  - `separator` -- visual separator inserted between items (not after the
+    last item)
+
+    Ui.Breadcrumb.view
+        { id = "main-nav"
+        , items = [ home, products, current ]
+        , renderItem = myRenderItem
+        , separator = Html.span [] [ Html.text "/" ]
+        }
+-}
+view :
+    { id : String
+    , items : List (Item)
+    , renderItem : Item -> { isCurrent : Bool } -> List (Html.Attribute msg) -> Html.Html msg
+    , separator : Html.Html msg
+    }
+    -> Html.Html msg
+view config =
+    Html.nav
+        [ Attr.attribute "aria-label" "Breadcrumb"
+        , Attr.id config.id
+        ]
+        [ Html.ol [] (viewItems config.id config.renderItem config.separator config.items) ]
+
+
+viewItems :
+    String
+    -> (Item -> { isCurrent : Bool } -> List (Html.Attribute msg) -> Html.Html msg)
+    -> Html.Html msg
+    -> List (Item)
+    -> List (Html.Html msg)
+viewItems baseId renderItem separator items =
+    viewItemsHelp baseId renderItem separator items 0 (List.length items)
+
+
+viewItemsHelp :
+    String
+    -> (Item -> { isCurrent : Bool } -> List (Html.Attribute msg) -> Html.Html msg)
+    -> Html.Html msg
+    -> List (Item)
+    -> Int
+    -> Int
+    -> List (Html.Html msg)
+viewItemsHelp baseId renderItem separator items index total =
+    case items of
+        [] ->
+            []
+
+        item :: rest ->
+            let
+                itemId =
+                    Id.breadcrumbItem baseId index
+
+                currentAttrs =
+                    if item.isCurrent then
+                        [ Attr.attribute "aria-current" "page" ]
+                    else
+                        []
+
+                attrs =
+                    [ Attr.id itemId ] ++ currentAttrs
+
+                renderedItem =
+                    Html.li []
+                        [ renderItem item { isCurrent = item.isCurrent } attrs ]
+
+                isLast =
+                    index == total - 1
+
+                itemWithSeparator =
+                    if isLast then
+                        [ renderedItem ]
+                    else
+                        [ renderedItem
+                        , Html.li [ Attr.attribute "aria-hidden" "true" ] [ separator ]
+                        ]
+            in
+            itemWithSeparator ++ viewItemsHelp baseId renderItem separator rest (index + 1) total
+
+
+
+-- SIMPLE BUILDER API
+
+
+{-| Opaque attribute type for the builder-style `simple` API. -}
+type SimpleAttribute msg
+    = SimpleAttribute (BreadcrumbBuilder msg -> BreadcrumbBuilder msg)
+
+
+{-| A simplified breadcrumb item with just a label and optional href. -}
+type alias BreadcrumbItem =
+    { label : String
+    , href : Maybe String
+    , isCurrent : Bool
+    }
+
+
+{-| Builder record holding all configuration for a simple breadcrumb. -}
+type alias BreadcrumbBuilder msg =
+    { id : String
+    , items : List BreadcrumbItem
+    , separator : Html.Html msg
+    , htmlAttributes : List (Html.Attribute msg)
+    }
+
+
+defaultBreadcrumbBuilder : String -> BreadcrumbBuilder msg
+defaultBreadcrumbBuilder id =
+    { id = id
+    , items = []
+    , separator = Html.span [] [ Html.text "/" ]
+    , htmlAttributes = []
+    }
+
+
+{-| Render a breadcrumb navigation using the builder API.
+
+The first argument is the element ID. Items are added via `simpleItem`
+and `simpleCurrentItem`. The last item added via `simpleCurrentItem` is
+marked as the current page.
+
+    Ui.Breadcrumb.simple "main-nav"
+        [ Ui.Breadcrumb.simpleItem "Home" "/"
+        , Ui.Breadcrumb.simpleItem "Products" "/products"
+        , Ui.Breadcrumb.simpleCurrentItem "Widget"
+        ]
+-}
+simple : String -> List (SimpleAttribute msg) -> Html.Html msg
+simple id attrs =
+    let
+        builder =
+            List.foldl applySimpleAttr (defaultBreadcrumbBuilder id) attrs
+
+        allItems =
+            List.reverse builder.items
+
+        fullItems =
+            List.map
+                (\item ->
+                    { label = item.label
+                    , href = item.href
+                    , isCurrent = item.isCurrent
+                    }
+                )
+                allItems
+
+        defaultRenderItem item _ itemAttrs =
+            case item.href of
+                Just url ->
+                    Html.a ([ Attr.href url ] ++ itemAttrs) [ Html.text item.label ]
+
+                Nothing ->
+                    Html.span itemAttrs [ Html.text item.label ]
+    in
+    Html.div builder.htmlAttributes
+        [ view
+            { id = builder.id
+            , items = fullItems
+            , renderItem = defaultRenderItem
+            , separator = builder.separator
+            }
+        ]
+
+
+applySimpleAttr : SimpleAttribute msg -> BreadcrumbBuilder msg -> BreadcrumbBuilder msg
+applySimpleAttr (SimpleAttribute f) builder =
+    f builder
+
+
+{-| Add a navigable breadcrumb item with a label and href. -}
+simpleItem : String -> String -> SimpleAttribute msg
+simpleItem label href =
+    SimpleAttribute (\b -> { b | items = { label = label, href = Just href, isCurrent = False } :: b.items })
+
+
+{-| Add the current (non-navigable) breadcrumb item. -}
+simpleCurrentItem : String -> SimpleAttribute msg
+simpleCurrentItem label =
+    SimpleAttribute (\b -> { b | items = { label = label, href = Nothing, isCurrent = True } :: b.items })
+
+
+{-| Set a custom separator element between breadcrumb items. -}
+simpleSeparator : Html.Html msg -> SimpleAttribute msg
+simpleSeparator sep =
+    SimpleAttribute (\b -> { b | separator = sep })
+
+
+{-| Add raw HTML attributes in the simple API. -}
+simpleHtmlAttributes : List (Html.Attribute msg) -> SimpleAttribute msg
+simpleHtmlAttributes htmlAttrs =
+    SimpleAttribute (\b -> { b | htmlAttributes = b.htmlAttributes ++ htmlAttrs })

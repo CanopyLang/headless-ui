@@ -1,0 +1,195 @@
+module Ui.Alert exposing
+    ( Severity(..)
+    , view
+    , SimpleAttribute
+    , simple
+    , simpleSeverity, simpleInfo, simpleSuccess, simpleWarning, simpleError
+    , simpleTitle, simpleHtmlAttributes
+    )
+
+{-| Stateless accessible alert region implementing the WAI-ARIA alert
+pattern.
+
+Renders a container with `role="alert"` so assistive technologies
+announce its content immediately. The `Severity` type captures the
+semantic importance of the alert and is exposed as a `data-severity`
+attribute for CSS-based styling. An optional `title` is surfaced via
+`aria-label` to give screen reader users a concise summary before the
+full alert content.
+
+# Types
+@docs Severity
+
+# View
+@docs view
+-}
+
+import Html
+import Html.Attributes as Attr
+
+
+-- TYPES
+
+
+{-| The semantic severity of the alert message.
+
+  - `Info` -- informational notice, no action required
+  - `Success` -- confirmation that an operation completed successfully
+  - `Warning` -- a potential issue that may require attention
+  - `Error` -- a problem that requires immediate attention
+-}
+type Severity
+    = Info
+    | Success
+    | Warning
+    | Error
+
+
+-- VIEW
+
+
+{-| Render an accessible alert element.
+
+  - `severity` -- the semantic importance of the alert
+  - `title` -- optional concise summary exposed as `aria-label`
+
+The second argument is a list of additional HTML attributes. The third
+is the alert content.
+
+    Ui.Alert.view
+        { severity = Error, title = Just "Validation failed" }
+        []
+        [ Html.text "Please check the highlighted fields." ]
+-}
+view : { severity : Severity, title : Maybe String } -> List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg
+view config attrs children =
+    let
+        baseAttrs =
+            [ Attr.attribute "role" "alert"
+            , Attr.attribute "data-severity" (severityStr config.severity)
+            ]
+
+        titleAttr =
+            case config.title of
+                Nothing ->
+                    []
+
+                Just t ->
+                    [ Attr.attribute "aria-label" t ]
+    in
+    Html.div (baseAttrs ++ titleAttr ++ attrs) children
+
+
+-- HELPERS
+
+
+severityStr : Severity -> String
+severityStr severity =
+    case severity of
+        Info ->
+            "info"
+
+        Success ->
+            "success"
+
+        Warning ->
+            "warning"
+
+        Error ->
+            "error"
+
+
+
+-- SIMPLE BUILDER API
+
+
+{-| Opaque attribute type for the builder-style `simple` API. -}
+type SimpleAttribute msg
+    = SimpleAttribute (AlertBuilder msg -> AlertBuilder msg)
+
+
+{-| Builder record holding all configuration for a simple alert. -}
+type alias AlertBuilder msg =
+    { message : String
+    , severity : Severity
+    , title : Maybe String
+    , htmlAttributes : List (Html.Attribute msg)
+    }
+
+
+defaultAlertBuilder : String -> AlertBuilder msg
+defaultAlertBuilder message =
+    { message = message
+    , severity = Info
+    , title = Nothing
+    , htmlAttributes = []
+    }
+
+
+{-| Render an alert using the builder API.
+
+The first argument is the alert message text. The second is a list of
+`SimpleAttribute` modifiers.
+
+    Ui.Alert.simple "Please check the highlighted fields."
+        [ Ui.Alert.simpleError
+        , Ui.Alert.simpleTitle "Validation failed"
+        ]
+-}
+simple : String -> List (SimpleAttribute msg) -> Html.Html msg
+simple message attrs =
+    let
+        builder =
+            List.foldl applySimpleAttr (defaultAlertBuilder message) attrs
+    in
+    view
+        { severity = builder.severity, title = builder.title }
+        builder.htmlAttributes
+        [ Html.text builder.message ]
+
+
+applySimpleAttr : SimpleAttribute msg -> AlertBuilder msg -> AlertBuilder msg
+applySimpleAttr (SimpleAttribute f) builder =
+    f builder
+
+
+{-| Set the alert severity in the simple API. -}
+simpleSeverity : Severity -> SimpleAttribute msg
+simpleSeverity s =
+    SimpleAttribute (\b -> { b | severity = s })
+
+
+{-| Set severity to Info in the simple API. -}
+simpleInfo : SimpleAttribute msg
+simpleInfo =
+    simpleSeverity Info
+
+
+{-| Set severity to Success in the simple API. -}
+simpleSuccess : SimpleAttribute msg
+simpleSuccess =
+    simpleSeverity Success
+
+
+{-| Set severity to Warning in the simple API. -}
+simpleWarning : SimpleAttribute msg
+simpleWarning =
+    simpleSeverity Warning
+
+
+{-| Set severity to Error in the simple API. -}
+simpleError : SimpleAttribute msg
+simpleError =
+    simpleSeverity Error
+
+
+{-| Set the alert title in the simple API. -}
+simpleTitle : String -> SimpleAttribute msg
+simpleTitle t =
+    SimpleAttribute (\b -> { b | title = Just t })
+
+
+{-| Add raw HTML attributes in the simple API. -}
+simpleHtmlAttributes : List (Html.Attribute msg) -> SimpleAttribute msg
+simpleHtmlAttributes htmlAttrs =
+    SimpleAttribute (\b -> { b | htmlAttributes = b.htmlAttributes ++ htmlAttrs })

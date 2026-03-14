@@ -1,0 +1,59 @@
+module Ui.Internal.KeyHandler exposing
+    ( preventDefaultOnKeyDown
+    , matchKeyBinding
+    , boolStr
+    )
+
+{-| Shared keyboard event handling utilities used by stateful components
+to implement WAI-ARIA keyboard interaction patterns.
+
+Extracts the duplicated `preventDefaultOn "keydown"` + key-code matching
+logic that previously existed in Tabs, Accordion, Select, Menu, and others.
+
+# Event Handlers
+@docs preventDefaultOnKeyDown, matchKeyBinding
+
+# Helpers
+@docs boolStr
+-}
+
+import Html
+import Html.Events as Events
+import Json.Decode as Decode
+
+
+{-| Attach a `preventDefaultOn "keydown"` handler that matches key codes
+against a list of `(keyCode, msg)` bindings. When a key code matches,
+the corresponding message is dispatched and the default browser action
+is prevented. Unmatched keys pass through normally.
+
+The `toMsg` function wraps internal component messages into the parent
+message type, following the standard TEA wiring pattern. -}
+preventDefaultOnKeyDown : (msg -> parentMsg) -> List ( Int, msg ) -> Html.Attribute parentMsg
+preventDefaultOnKeyDown toMsg bindings =
+    Events.preventDefaultOn "keydown"
+        (Decode.field "keyCode" Decode.int
+            |> Decode.andThen (matchKeyBinding toMsg bindings)
+        )
+
+
+{-| Attempt to match a key code against a list of bindings. Returns a
+successful decoder with `(parentMsg, True)` on match, or fails with
+"No matching key" so the event propagates normally. -}
+matchKeyBinding : (msg -> parentMsg) -> List ( Int, msg ) -> Int -> Decode.Decoder ( parentMsg, Bool )
+matchKeyBinding toMsg bindings keyCode =
+    case bindings of
+        [] ->
+            Decode.fail "No matching key"
+
+        ( code, msg ) :: rest ->
+            if code == keyCode then
+                Decode.succeed ( toMsg msg, True )
+            else
+                matchKeyBinding toMsg rest keyCode
+
+
+{-| Convert a Bool to "true" or "false" for ARIA attribute values. -}
+boolStr : Bool -> String
+boolStr val =
+    if val then "true" else "false"

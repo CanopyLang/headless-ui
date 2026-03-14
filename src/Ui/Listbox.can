@@ -1,0 +1,572 @@
+module Ui.Listbox exposing
+    ( State, Msg(..), OutMsg(..)
+    , Option, SelectionMode(..), Orientation(..)
+    , Config, ViewConfig
+    , init, update, view
+    , selectedValues, activeOption
+    , SimpleAttribute
+    , simple
+    , simpleOption, simpleOptionDisabled
+    , simpleSelectionMode, simpleOrientation
+    , simpleOnMsg
+    , simpleRenderListbox, simpleRenderOption
+    , simpleHtmlAttributes
+    )
+
+{-| Accessible standalone listbox implementing the WAI-ARIA listbox
+pattern.
+
+Unlike `Ui.Select`, this component is always visible (no trigger or
+dropdown). It supports both single-select and multi-select modes with
+keyboard navigation (arrow keys, Home/End, typeahead) and correct ARIA
+roles (`listbox`, `option`).
+
+# State
+@docs State, Msg, OutMsg
+
+# Configuration
+@docs Option, SelectionMode, Orientation, Config, ViewConfig
+
+# TEA
+@docs init, update, view
+
+# Queries
+@docs selectedValues, activeOption
+-}
+
+import Html
+import Html.Attributes as Attr
+import Html.Events as Events
+import Json.Decode as Decode
+import Ui.Internal.Id as Id
+import Ui.Internal.Keys as Keys
+import Ui.Internal.KeyHandler as KeyHandler
+import Ui.Internal.ListNav as ListNav
+import Ui.Internal.Typeahead as Typeahead
+
+
+-- TYPES
+
+
+{-| Opaque component state. Store in your model. -}
+type State
+    = State StateRecord
+
+
+type alias StateRecord =
+    { activeIndex : Int
+    , selected : List Int
+    , typeahead : String
+    }
+
+
+{-| Internal messages. Delegate to `update`. -}
+type Msg
+    = MoveUp
+    | MoveDown
+    | MoveFirst
+    | MoveLast
+    | SelectActive
+    | ToggleActive
+    | SetActive Int
+    | TypeChar String
+    | ClearTypeahead
+
+
+{-| Meaningful events communicated to the parent when the selection
+changes. Carries the full list of currently selected values. -}
+type OutMsg value
+    = SelectionChanged (List value)
+
+
+{-| Whether the listbox allows one or many selections.
+
+  - `SingleSelect` -- at most one option selected at a time
+  - `MultiSelect` -- any number of options may be selected
+-}
+type SelectionMode
+    = SingleSelect
+    | MultiSelect
+
+
+{-| The axis along which options are arranged.
+
+  - `Vertical` -- options stacked top to bottom (default)
+  - `Horizontal` -- options arranged side by side
+-}
+type Orientation
+    = Vertical
+    | Horizontal
+
+
+{-| Configuration for a single selectable option.
+
+  - `value` -- the domain value this option represents
+  - `label` -- the human-readable label for display and typeahead
+  - `disabled` -- whether the option can be selected
+-}
+type alias Option value =
+    { value : value
+    , label : String
+    , disabled : Bool
+    }
+
+
+{-| Component configuration.
+
+  - `id` -- unique identifier for the listbox element
+  - `options` -- available options
+  - `selectionMode` -- single or multi selection
+  - `orientation` -- vertical or horizontal layout
+  - `label` -- accessible label describing the listbox
+-}
+type alias Config value =
+    { id : String
+    , options : List (Option value)
+    , selectionMode : SelectionMode
+    , orientation : Orientation
+    , label : String
+    }
+
+
+{-| Rendering configuration.
+
+  - `toMsg` -- wraps internal `Msg` values into the parent message type
+  - `listbox` -- render function for the listbox container
+  - `option` -- render function for individual options; receives the
+    option data, selection/active state, and ARIA attributes
+-}
+type alias ViewConfig value msg =
+    { toMsg : Msg -> msg
+    , listbox :
+        List (Html.Attribute msg)
+        -> List (Html.Html msg)
+        -> Html.Html msg
+    , option :
+        Option value
+        -> { isSelected : Bool, isActive : Bool }
+        -> List (Html.Attribute msg)
+        -> Html.Html msg
+    }
+
+
+-- INIT
+
+
+{-| Initialize listbox state with no selection and the first option
+active. -}
+init : Config value -> State
+init _ =
+    State
+        { activeIndex = 0
+        , selected = []
+        , typeahead = ""
+        }
+
+
+-- UPDATE
+
+
+{-| Process an internal message. Returns updated state and an optional
+`OutMsg` when the selection changes. -}
+update : Config value -> Msg -> State -> ( State, Maybe (OutMsg value) )
+update config msg (State state) =
+    let
+        optionCount =
+            List.length config.options
+    in
+    case msg of
+        MoveUp ->
+            let
+                newIndex =
+                    if state.activeIndex <= 0 then
+                        optionCount - 1
+                    else
+                        state.activeIndex - 1
+            in
+            ( State { state | activeIndex = newIndex }, Nothing )
+
+        MoveDown ->
+            let
+                newIndex =
+                    if state.activeIndex >= optionCount - 1 then
+                        0
+                    else
+                        state.activeIndex + 1
+            in
+            ( State { state | activeIndex = newIndex }, Nothing )
+
+        MoveFirst ->
+            ( State { state | activeIndex = 0 }, Nothing )
+
+        MoveLast ->
+            ( State { state | activeIndex = optionCount - 1 }, Nothing )
+
+        SelectActive ->
+            selectActive config state
+
+        ToggleActive ->
+            toggleActive config state
+
+        SetActive idx ->
+            ( State { state | activeIndex = idx }, Nothing )
+
+        TypeChar char ->
+            let
+                query =
+                    String.toLower (state.typeahead ++ char)
+
+                matchIndex =
+                    Typeahead.findMatch query config.options
+            in
+            case matchIndex of
+                Just idx ->
+                    ( State { state | typeahead = query, activeIndex = idx }, Nothing )
+
+                Nothing ->
+                    ( State { state | typeahead = query }, Nothing )
+
+        ClearTypeahead ->
+            ( State { state | typeahead = "" }, Nothing )
+
+
+selectActive : Config value -> StateRecord -> ( State, Maybe (OutMsg value) )
+selectActive config state =
+    case ListNav.getAt state.activeIndex config.options of
+        Just opt ->
+            if opt.disabled then
+                ( State state, Nothing )
+            else
+                case config.selectionMode of
+                    SingleSelect ->
+                        let
+                            newSelected =
+                                [ state.activeIndex ]
+
+                            newState =
+                                State { state | selected = newSelected }
+                        in
+                        ( newState
+                        , Just (SelectionChanged (resolveValues config.options newSelected))
+                        )
+
+                    MultiSelect ->
+                        toggleAtIndex config state
+
+        Nothing ->
+            ( State state, Nothing )
+
+
+toggleActive : Config value -> StateRecord -> ( State, Maybe (OutMsg value) )
+toggleActive config state =
+    case ListNav.getAt state.activeIndex config.options of
+        Just opt ->
+            if opt.disabled then
+                ( State state, Nothing )
+            else
+                toggleAtIndex config state
+
+        Nothing ->
+            ( State state, Nothing )
+
+
+toggleAtIndex : Config value -> StateRecord -> ( State, Maybe (OutMsg value) )
+toggleAtIndex config state =
+    let
+        newSelected =
+            if List.member state.activeIndex state.selected then
+                List.filter (\i -> i /= state.activeIndex) state.selected
+            else
+                state.selected ++ [ state.activeIndex ]
+
+        newState =
+            State { state | selected = newSelected }
+    in
+    ( newState
+    , Just (SelectionChanged (resolveValues config.options newSelected))
+    )
+
+
+resolveValues : List (Option value) -> List Int -> List value
+resolveValues options indices =
+    List.filterMap (\i -> ListNav.getAt i options |> Maybe.map .value) indices
+
+
+-- QUERIES
+
+
+{-| The currently selected values, mapped from selected indices back
+to domain values using the option list from the configuration. -}
+selectedValues : Config value -> State -> List value
+selectedValues config (State state) =
+    resolveValues config.options state.selected
+
+
+{-| Index of the currently active (focused) option. -}
+activeOption : State -> Int
+activeOption (State state) =
+    state.activeIndex
+
+
+-- VIEW
+
+
+{-| Render the listbox with correct ARIA attributes and keyboard
+handling. -}
+view : Config value -> ViewConfig value msg -> State -> Html.Html msg
+view config viewCfg (State state) =
+    let
+        multiSelectAttr =
+            case config.selectionMode of
+                MultiSelect ->
+                    [ Attr.attribute "aria-multiselectable" "true" ]
+
+                SingleSelect ->
+                    []
+
+        listboxAttrs =
+            [ Attr.attribute "role" "listbox"
+            , Attr.id config.id
+            , Attr.attribute "aria-label" config.label
+            , Attr.attribute "aria-orientation" (orientationStr config.orientation)
+            , Attr.tabindex 0
+            , Attr.attribute "aria-activedescendant"
+                (Id.option config.id state.activeIndex)
+            , listboxKeyDown config viewCfg
+            ]
+                ++ multiSelectAttr
+
+        renderedOptions =
+            List.indexedMap (viewOption config viewCfg state) config.options
+    in
+    viewCfg.listbox listboxAttrs renderedOptions
+
+
+viewOption : Config value -> ViewConfig value msg -> StateRecord -> Int -> Option value -> Html.Html msg
+viewOption config viewCfg state index opt =
+    let
+        optIsSelected =
+            List.member index state.selected
+
+        optIsActive =
+            index == state.activeIndex
+
+        optAttrs =
+            [ Attr.attribute "role" "option"
+            , Attr.id (Id.option config.id index)
+            , Attr.attribute "aria-selected" (KeyHandler.boolStr optIsSelected)
+            , Attr.attribute "aria-disabled" (KeyHandler.boolStr opt.disabled)
+            , Events.onClick (viewCfg.toMsg SelectActive)
+            , Events.onMouseEnter (viewCfg.toMsg (SetActive index))
+            ]
+    in
+    viewCfg.option opt { isSelected = optIsSelected, isActive = optIsActive } optAttrs
+
+
+listboxKeyDown : Config value -> ViewConfig value msg -> Html.Attribute msg
+listboxKeyDown config viewCfg =
+    let
+        navKeys =
+            case config.orientation of
+                Vertical ->
+                    [ ( Keys.arrowUp, MoveUp )
+                    , ( Keys.arrowDown, MoveDown )
+                    ]
+
+                Horizontal ->
+                    [ ( Keys.arrowLeft, MoveUp )
+                    , ( Keys.arrowRight, MoveDown )
+                    ]
+
+        baseBindings =
+            navKeys
+                ++ [ ( Keys.home, MoveFirst )
+                   , ( Keys.end, MoveLast )
+                   , ( Keys.enter, SelectActive )
+                   , ( Keys.space, ToggleActive )
+                   ]
+    in
+    KeyHandler.preventDefaultOnKeyDown viewCfg.toMsg baseBindings
+
+
+-- HELPERS
+
+
+orientationStr : Orientation -> String
+orientationStr orientation =
+    case orientation of
+        Vertical ->
+            "vertical"
+
+        Horizontal ->
+            "horizontal"
+
+
+-- BUILDER API
+
+
+{-| Opaque attribute for configuring the simple listbox builder. -}
+type SimpleAttribute value msg
+    = SimpleAttribute (ListboxBuilder value msg -> ListboxBuilder value msg)
+
+
+{-| Builder record holding all configuration for `simple`. -}
+type alias ListboxBuilder value msg =
+    { id : String
+    , label : String
+    , options : List (Option value)
+    , selectionMode : SelectionMode
+    , orientation : Orientation
+    , toMsg : Maybe (Msg -> msg)
+    , renderListbox : Maybe (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg)
+    , renderOption : Maybe (Option value -> { isSelected : Bool, isActive : Bool } -> List (Html.Attribute msg) -> Html.Html msg)
+    , htmlAttributes : List (Html.Attribute msg)
+    }
+
+
+{-| Render a listbox with sensible defaults. When `simpleOnMsg` is
+provided the full interactive `view` is used; otherwise a static HTML
+representation is rendered. -}
+simple : String -> String -> List (SimpleAttribute value msg) -> State -> Html.Html msg
+simple id label attrs state =
+    let
+        defaultBuilder =
+            { id = id
+            , label = label
+            , options = []
+            , selectionMode = SingleSelect
+            , orientation = Vertical
+            , toMsg = Nothing
+            , renderListbox = Nothing
+            , renderOption = Nothing
+            , htmlAttributes = []
+            }
+
+        builder =
+            List.foldl (\(SimpleAttribute fn) b -> fn b) defaultBuilder attrs
+
+        listboxRenderer =
+            Maybe.withDefault (\a c -> Html.div a c) builder.renderListbox
+
+        optionRenderer =
+            Maybe.withDefault
+                (\opt _ a -> Html.div a [ Html.text opt.label ])
+                builder.renderOption
+    in
+    case builder.toMsg of
+        Just wrap ->
+            let
+                config =
+                    { id = builder.id
+                    , options = builder.options
+                    , selectionMode = builder.selectionMode
+                    , orientation = builder.orientation
+                    , label = builder.label
+                    }
+
+                viewCfg =
+                    { toMsg = wrap
+                    , listbox = listboxRenderer
+                    , option = optionRenderer
+                    }
+            in
+            view config viewCfg state
+
+        Nothing ->
+            simpleStaticListbox builder listboxRenderer optionRenderer state
+
+
+simpleStaticListbox :
+    ListboxBuilder value msg
+    -> (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg)
+    -> (Option value -> { isSelected : Bool, isActive : Bool } -> List (Html.Attribute msg) -> Html.Html msg)
+    -> State
+    -> Html.Html msg
+simpleStaticListbox builder listboxRenderer optionRenderer (State state) =
+    let
+        multiSelectAttr =
+            case builder.selectionMode of
+                MultiSelect ->
+                    [ Attr.attribute "aria-multiselectable" "true" ]
+
+                SingleSelect ->
+                    []
+
+        listboxAttrs =
+            [ Attr.attribute "role" "listbox"
+            , Attr.id builder.id
+            , Attr.attribute "aria-label" builder.label
+            , Attr.attribute "aria-orientation" (orientationStr builder.orientation)
+            , Attr.tabindex 0
+            ] ++ multiSelectAttr ++ builder.htmlAttributes
+
+        renderedOptions =
+            List.indexedMap
+                (\index opt ->
+                    let
+                        optIsSelected =
+                            List.member index state.selected
+
+                        optIsActive =
+                            index == state.activeIndex
+
+                        optAttrs =
+                            [ Attr.attribute "role" "option"
+                            , Attr.id (Id.option builder.id index)
+                            , Attr.attribute "aria-selected" (KeyHandler.boolStr optIsSelected)
+                            , Attr.attribute "aria-disabled" (KeyHandler.boolStr opt.disabled)
+                            ]
+                    in
+                    optionRenderer opt { isSelected = optIsSelected, isActive = optIsActive } optAttrs
+                )
+                builder.options
+    in
+    listboxRenderer listboxAttrs renderedOptions
+
+
+{-| Add a selectable option. -}
+simpleOption : value -> String -> SimpleAttribute value msg
+simpleOption val lbl =
+    SimpleAttribute (\b -> { b | options = b.options ++ [ { value = val, label = lbl, disabled = False } ] })
+
+
+{-| Add a disabled option. -}
+simpleOptionDisabled : value -> String -> SimpleAttribute value msg
+simpleOptionDisabled val lbl =
+    SimpleAttribute (\b -> { b | options = b.options ++ [ { value = val, label = lbl, disabled = True } ] })
+
+
+{-| Set the selection mode. -}
+simpleSelectionMode : SelectionMode -> SimpleAttribute value msg
+simpleSelectionMode mode =
+    SimpleAttribute (\b -> { b | selectionMode = mode })
+
+
+{-| Set the navigation orientation. -}
+simpleOrientation : Orientation -> SimpleAttribute value msg
+simpleOrientation o =
+    SimpleAttribute (\b -> { b | orientation = o })
+
+
+{-| Provide a message wrapper to enable interactive behaviour. -}
+simpleOnMsg : (Msg -> msg) -> SimpleAttribute value msg
+simpleOnMsg wrap =
+    SimpleAttribute (\b -> { b | toMsg = Just wrap })
+
+
+{-| Override the listbox container renderer. -}
+simpleRenderListbox : (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg) -> SimpleAttribute value msg
+simpleRenderListbox fn =
+    SimpleAttribute (\b -> { b | renderListbox = Just fn })
+
+
+{-| Override the option renderer. -}
+simpleRenderOption : (Option value -> { isSelected : Bool, isActive : Bool } -> List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute value msg
+simpleRenderOption fn =
+    SimpleAttribute (\b -> { b | renderOption = Just fn })
+
+
+{-| Add extra HTML attributes to the root element. -}
+simpleHtmlAttributes : List (Html.Attribute msg) -> SimpleAttribute value msg
+simpleHtmlAttributes a =
+    SimpleAttribute (\b -> { b | htmlAttributes = b.htmlAttributes ++ a })

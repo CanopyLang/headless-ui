@@ -1,0 +1,608 @@
+module Ui.Table exposing
+    ( State, Msg(..), OutMsg(..)
+    , Column, SortDirection(..)
+    , Config, ViewConfig
+    , init, update, view
+    , sortColumn, sortDirection
+    , focusedRow, focusedCol
+    , SimpleAttribute
+    , simple
+    , simpleColumn, simpleSortableColumn, simpleRowCount, simpleLabel
+    , simpleOnMsg
+    , simpleRenderTable, simpleRenderHeaderRow, simpleRenderHeaderCell
+    , simpleRenderBody, simpleRenderRow, simpleRenderCell
+    , simpleHtmlAttributes
+    )
+
+{-| Headless data table providing ARIA grid roles and keyboard navigation.
+
+Implements the WAI-ARIA grid pattern with sortable column headers,
+roving tabindex cell focus, and arrow-key grid navigation. The parent
+owns all rendering; this module supplies the correct attributes.
+
+# State
+@docs State, Msg, OutMsg
+
+# Configuration
+@docs Column, SortDirection, Config, ViewConfig
+
+# TEA
+@docs init, update, view
+
+# Queries
+@docs sortColumn, sortDirection, focusedRow, focusedCol
+-}
+
+import Html
+import Html.Attributes as Attr
+import Html.Events as Events
+import Json.Decode as Decode
+import Ui.Internal.Id as Id
+import Ui.Internal.Keys as Keys
+import Ui.Internal.KeyHandler as KeyHandler
+
+
+-- TYPES
+
+
+{-| Opaque component state. Store in your model. -}
+type State
+    = State StateRecord
+
+
+type alias StateRecord =
+    { sortColumnId : Maybe String
+    , sortDir : SortDirection
+    , focusedRow : Int
+    , focusedCol : Int
+    }
+
+
+{-| Sort direction for a column. -}
+type SortDirection
+    = Ascending
+    | Descending
+    | None
+
+
+{-| Configuration for a single table column. -}
+type alias Column =
+    { id : String
+    , label : String
+    , sortable : Bool
+    }
+
+
+{-| Opaque internal messages. Delegate to `update`. -}
+type Msg
+    = SortBy String
+    | FocusCell Int Int
+    | MoveUp
+    | MoveDown
+    | MoveLeft
+    | MoveRight
+    | MoveFirstRow
+    | MoveLastRow
+
+
+{-| Meaningful events communicated to the parent when sort changes. -}
+type OutMsg
+    = SortChanged String SortDirection
+
+
+{-| Component configuration. -}
+type alias Config =
+    { id : String
+    , columns : List Column
+    , rowCount : Int
+    , label : String
+    }
+
+
+{-| Rendering configuration. The parent provides functions that produce
+the actual HTML, receiving ARIA attributes to spread onto elements. -}
+type alias ViewConfig msg =
+    { toMsg : Msg -> msg
+    , table : List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg
+    , headerRow : List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg
+    , headerCell : Column -> { sortDirection : SortDirection } -> List (Html.Attribute msg) -> Html.Html msg
+    , body : List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg
+    , row : Int -> List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg
+    , cell : Int -> Int -> List (Html.Attribute msg) -> Html.Html msg
+    }
+
+
+-- INIT
+
+
+{-| Initialize table state with no active sort and focus at the first cell. -}
+init : Config -> State
+init _ =
+    State
+        { sortColumnId = Nothing
+        , sortDir = None
+        , focusedRow = 0
+        , focusedCol = 0
+        }
+
+
+-- UPDATE
+
+
+{-| Process an internal message. Returns updated state and an optional
+OutMsg when the sort column or direction changes. -}
+update : Config -> Msg -> State -> ( State, Maybe OutMsg )
+update config msg (State state) =
+    case msg of
+        SortBy columnId ->
+            updateSort config state columnId
+
+        FocusCell row col ->
+            ( State { state | focusedRow = row, focusedCol = col }
+            , Nothing
+            )
+
+        MoveUp ->
+            ( State { state | focusedRow = clampInt 0 (config.rowCount - 1) (state.focusedRow - 1) }
+            , Nothing
+            )
+
+        MoveDown ->
+            ( State { state | focusedRow = clampInt 0 (config.rowCount - 1) (state.focusedRow + 1) }
+            , Nothing
+            )
+
+        MoveLeft ->
+            ( State { state | focusedCol = clampInt 0 (colCount config - 1) (state.focusedCol - 1) }
+            , Nothing
+            )
+
+        MoveRight ->
+            ( State { state | focusedCol = clampInt 0 (colCount config - 1) (state.focusedCol + 1) }
+            , Nothing
+            )
+
+        MoveFirstRow ->
+            ( State { state | focusedRow = 0 }
+            , Nothing
+            )
+
+        MoveLastRow ->
+            ( State { state | focusedRow = config.rowCount - 1 }
+            , Nothing
+            )
+
+
+updateSort : Config -> StateRecord -> String -> ( State, Maybe OutMsg )
+updateSort config state columnId =
+    let
+        isSortable =
+            List.any (\c -> c.id == columnId && c.sortable) config.columns
+    in
+    if not isSortable then
+        ( State state, Nothing )
+    else
+        let
+            newDir =
+                if state.sortColumnId == Just columnId then
+                    nextSortDirection state.sortDir
+                else
+                    Ascending
+
+            newColumnId =
+                if newDir == None then
+                    Nothing
+                else
+                    Just columnId
+        in
+        ( State { state | sortColumnId = newColumnId, sortDir = newDir }
+        , Just (SortChanged columnId newDir)
+        )
+
+
+nextSortDirection : SortDirection -> SortDirection
+nextSortDirection dir =
+    case dir of
+        None -> Ascending
+        Ascending -> Descending
+        Descending -> None
+
+
+colCount : Config -> Int
+colCount config =
+    List.length config.columns
+
+
+clampInt : Int -> Int -> Int -> Int
+clampInt lo hi val =
+    if val < lo then
+        lo
+    else if val > hi then
+        hi
+    else
+        val
+
+
+-- QUERIES
+
+
+{-| Get the ID of the currently sorted column, if any. -}
+sortColumn : State -> Maybe String
+sortColumn (State state) =
+    state.sortColumnId
+
+
+{-| Get the current sort direction. -}
+sortDirection : State -> SortDirection
+sortDirection (State state) =
+    state.sortDir
+
+
+{-| Get the currently focused row index (zero-based). -}
+focusedRow : State -> Int
+focusedRow (State state) =
+    state.focusedRow
+
+
+{-| Get the currently focused column index (zero-based). -}
+focusedCol : State -> Int
+focusedCol (State state) =
+    state.focusedCol
+
+
+-- VIEW
+
+
+{-| Render the data table with correct ARIA grid attributes and
+keyboard navigation support. -}
+view : Config -> ViewConfig msg -> State -> Html.Html msg
+view config viewCfg (State state) =
+    let
+        tableAttrs =
+            [ Attr.attribute "role" "grid"
+            , Attr.attribute "aria-label" config.label
+            , Attr.id config.id
+            ]
+
+        headerCells =
+            List.indexedMap (viewHeaderCell config viewCfg state) config.columns
+
+        headerRowAttrs =
+            [ Attr.attribute "role" "row" ]
+
+        renderedHeader =
+            viewCfg.headerRow headerRowAttrs headerCells
+
+        bodyContent =
+            List.map (viewRow config viewCfg state) (List.range 0 (config.rowCount - 1))
+
+        bodyAttrs =
+            []
+
+        renderedBody =
+            viewCfg.body bodyAttrs bodyContent
+    in
+    viewCfg.table tableAttrs [ renderedHeader, renderedBody ]
+
+
+viewHeaderCell : Config -> ViewConfig msg -> StateRecord -> Int -> Column -> Html.Html msg
+viewHeaderCell config viewCfg state colIndex col =
+    let
+        colSortDir =
+            if state.sortColumnId == Just col.id then
+                state.sortDir
+            else
+                None
+
+        ariaSortValue =
+            case colSortDir of
+                Ascending -> "ascending"
+                Descending -> "descending"
+                None -> "none"
+
+        sortAttrs =
+            if col.sortable then
+                [ Events.onClick (viewCfg.toMsg (SortBy col.id)) ]
+            else
+                []
+
+        attrs =
+            [ Attr.attribute "role" "columnheader"
+            , Attr.attribute "aria-sort" ariaSortValue
+            ] ++ sortAttrs
+    in
+    viewCfg.headerCell col { sortDirection = colSortDir } attrs
+
+
+viewRow : Config -> ViewConfig msg -> StateRecord -> Int -> Html.Html msg
+viewRow config viewCfg state rowIndex =
+    let
+        rowAttrs =
+            [ Attr.attribute "role" "row"
+            , Attr.attribute "aria-rowindex" (String.fromInt (rowIndex + 1))
+            ]
+
+        cells =
+            List.indexedMap (viewCell config viewCfg state rowIndex) config.columns
+    in
+    viewCfg.row rowIndex rowAttrs cells
+
+
+viewCell : Config -> ViewConfig msg -> StateRecord -> Int -> Int -> Column -> Html.Html msg
+viewCell config viewCfg state rowIndex colIndex _ =
+    let
+        isFocused =
+            state.focusedRow == rowIndex && state.focusedCol == colIndex
+
+        tabIndex =
+            if isFocused then 0 else -1
+
+        keyBindings =
+            [ ( Keys.arrowUp, MoveUp )
+            , ( Keys.arrowDown, MoveDown )
+            , ( Keys.arrowLeft, MoveLeft )
+            , ( Keys.arrowRight, MoveRight )
+            , ( Keys.home, MoveFirstRow )
+            , ( Keys.end, MoveLastRow )
+            ]
+
+        keyHandler =
+            if isFocused then
+                [ KeyHandler.preventDefaultOnKeyDown viewCfg.toMsg keyBindings ]
+            else
+                []
+
+        attrs =
+            [ Attr.attribute "role" "gridcell"
+            , Attr.tabindex tabIndex
+            , Events.onClick (viewCfg.toMsg (FocusCell rowIndex colIndex))
+            ] ++ keyHandler
+    in
+    viewCfg.cell rowIndex colIndex attrs
+
+
+-- BUILDER API
+
+
+{-| Opaque attribute for configuring the simple table builder. -}
+type SimpleAttribute msg
+    = SimpleAttribute (TableBuilder msg -> TableBuilder msg)
+
+
+{-| Builder record holding all configuration for `simple`. -}
+type alias TableBuilder msg =
+    { id : String
+    , columns : List Column
+    , rowCount : Int
+    , tableLabel : String
+    , toMsg : Maybe (Msg -> msg)
+    , renderTable : Maybe (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg)
+    , renderHeaderRow : Maybe (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg)
+    , renderHeaderCell : Maybe (Column -> { sortDirection : SortDirection } -> List (Html.Attribute msg) -> Html.Html msg)
+    , renderBody : Maybe (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg)
+    , renderRow : Maybe (Int -> List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg)
+    , renderCell : Maybe (Int -> Int -> List (Html.Attribute msg) -> Html.Html msg)
+    , htmlAttributes : List (Html.Attribute msg)
+    }
+
+
+{-| Render a data table with sensible defaults. When `simpleOnMsg` is
+provided the full interactive `view` is used; otherwise a static HTML
+representation is rendered. -}
+simple : String -> List (SimpleAttribute msg) -> State -> Html.Html msg
+simple id attrs state =
+    let
+        defaultBuilder =
+            { id = id
+            , columns = []
+            , rowCount = 0
+            , tableLabel = ""
+            , toMsg = Nothing
+            , renderTable = Nothing
+            , renderHeaderRow = Nothing
+            , renderHeaderCell = Nothing
+            , renderBody = Nothing
+            , renderRow = Nothing
+            , renderCell = Nothing
+            , htmlAttributes = []
+            }
+
+        builder =
+            List.foldl (\(SimpleAttribute fn) b -> fn b) defaultBuilder attrs
+
+        tableRenderer =
+            Maybe.withDefault (\a c -> Html.table a c) builder.renderTable
+
+        headerRowRenderer =
+            Maybe.withDefault (\a c -> Html.tr a c) builder.renderHeaderRow
+
+        headerCellRenderer =
+            Maybe.withDefault
+                (\col _ a -> Html.th a [ Html.text col.label ])
+                builder.renderHeaderCell
+
+        bodyRenderer =
+            Maybe.withDefault (\a c -> Html.tbody a c) builder.renderBody
+
+        rowRenderer =
+            Maybe.withDefault (\_ a c -> Html.tr a c) builder.renderRow
+
+        cellRenderer =
+            Maybe.withDefault (\_ _ a -> Html.td a []) builder.renderCell
+    in
+    case builder.toMsg of
+        Just wrap ->
+            let
+                config =
+                    { id = builder.id
+                    , columns = builder.columns
+                    , rowCount = builder.rowCount
+                    , label = builder.tableLabel
+                    }
+
+                viewCfg =
+                    { toMsg = wrap
+                    , table = tableRenderer
+                    , headerRow = headerRowRenderer
+                    , headerCell = headerCellRenderer
+                    , body = bodyRenderer
+                    , row = rowRenderer
+                    , cell = cellRenderer
+                    }
+            in
+            view config viewCfg state
+
+        Nothing ->
+            simpleStaticTable builder tableRenderer headerRowRenderer headerCellRenderer bodyRenderer rowRenderer cellRenderer state
+
+
+simpleStaticTable :
+    TableBuilder msg
+    -> (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg)
+    -> (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg)
+    -> (Column -> { sortDirection : SortDirection } -> List (Html.Attribute msg) -> Html.Html msg)
+    -> (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg)
+    -> (Int -> List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg)
+    -> (Int -> Int -> List (Html.Attribute msg) -> Html.Html msg)
+    -> State
+    -> Html.Html msg
+simpleStaticTable builder tableRenderer headerRowRenderer headerCellRenderer bodyRenderer rowRenderer cellRenderer (State state) =
+    let
+        tableAttrs =
+            [ Attr.attribute "role" "grid"
+            , Attr.attribute "aria-label" builder.tableLabel
+            , Attr.id builder.id
+            ] ++ builder.htmlAttributes
+
+        headerCells =
+            List.indexedMap
+                (\_ col ->
+                    let
+                        colSortDir =
+                            if state.sortColumnId == Just col.id then
+                                state.sortDir
+                            else
+                                None
+
+                        attrs =
+                            [ Attr.attribute "role" "columnheader"
+                            , Attr.attribute "aria-sort"
+                                (case colSortDir of
+                                    Ascending -> "ascending"
+                                    Descending -> "descending"
+                                    None -> "none"
+                                )
+                            ]
+                    in
+                    headerCellRenderer col { sortDirection = colSortDir } attrs
+                )
+                builder.columns
+
+        headerRowAttrs =
+            [ Attr.attribute "role" "row" ]
+
+        renderedHeader =
+            headerRowRenderer headerRowAttrs headerCells
+
+        bodyContent =
+            List.map
+                (\rowIndex ->
+                    let
+                        rowAttrs =
+                            [ Attr.attribute "role" "row"
+                            , Attr.attribute "aria-rowindex" (String.fromInt (rowIndex + 1))
+                            ]
+
+                        cells =
+                            List.indexedMap
+                                (\colIndex _ ->
+                                    let
+                                        cellAttrs =
+                                            [ Attr.attribute "role" "gridcell"
+                                            , Attr.tabindex -1
+                                            ]
+                                    in
+                                    cellRenderer rowIndex colIndex cellAttrs
+                                )
+                                builder.columns
+                    in
+                    rowRenderer rowIndex rowAttrs cells
+                )
+                (List.range 0 (builder.rowCount - 1))
+
+        renderedBody =
+            bodyRenderer [] bodyContent
+    in
+    tableRenderer tableAttrs [ renderedHeader, renderedBody ]
+
+
+{-| Add a non-sortable column. -}
+simpleColumn : String -> String -> SimpleAttribute msg
+simpleColumn colId label =
+    SimpleAttribute (\b -> { b | columns = b.columns ++ [ { id = colId, label = label, sortable = False } ] })
+
+
+{-| Add a sortable column. -}
+simpleSortableColumn : String -> String -> SimpleAttribute msg
+simpleSortableColumn colId label =
+    SimpleAttribute (\b -> { b | columns = b.columns ++ [ { id = colId, label = label, sortable = True } ] })
+
+
+{-| Set the number of data rows. -}
+simpleRowCount : Int -> SimpleAttribute msg
+simpleRowCount n =
+    SimpleAttribute (\b -> { b | rowCount = n })
+
+
+{-| Set the table's accessible label. -}
+simpleLabel : String -> SimpleAttribute msg
+simpleLabel lbl =
+    SimpleAttribute (\b -> { b | tableLabel = lbl })
+
+
+{-| Provide a message wrapper to enable interactive behaviour. -}
+simpleOnMsg : (Msg -> msg) -> SimpleAttribute msg
+simpleOnMsg wrap =
+    SimpleAttribute (\b -> { b | toMsg = Just wrap })
+
+
+{-| Override the table renderer. -}
+simpleRenderTable : (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderTable fn =
+    SimpleAttribute (\b -> { b | renderTable = Just fn })
+
+
+{-| Override the header row renderer. -}
+simpleRenderHeaderRow : (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderHeaderRow fn =
+    SimpleAttribute (\b -> { b | renderHeaderRow = Just fn })
+
+
+{-| Override the header cell renderer. -}
+simpleRenderHeaderCell : (Column -> { sortDirection : SortDirection } -> List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderHeaderCell fn =
+    SimpleAttribute (\b -> { b | renderHeaderCell = Just fn })
+
+
+{-| Override the table body renderer. -}
+simpleRenderBody : (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderBody fn =
+    SimpleAttribute (\b -> { b | renderBody = Just fn })
+
+
+{-| Override the row renderer. -}
+simpleRenderRow : (Int -> List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderRow fn =
+    SimpleAttribute (\b -> { b | renderRow = Just fn })
+
+
+{-| Override the cell renderer. -}
+simpleRenderCell : (Int -> Int -> List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderCell fn =
+    SimpleAttribute (\b -> { b | renderCell = Just fn })
+
+
+{-| Add extra HTML attributes to the root element. -}
+simpleHtmlAttributes : List (Html.Attribute msg) -> SimpleAttribute msg
+simpleHtmlAttributes a =
+    SimpleAttribute (\b -> { b | htmlAttributes = b.htmlAttributes ++ a })

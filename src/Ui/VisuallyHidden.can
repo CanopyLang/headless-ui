@@ -1,0 +1,53 @@
+module Ui.VisuallyHidden exposing ( view, simple )
+
+{-| Screen-reader-only content using the CSS clip-rect technique.
+
+Renders content that is visually hidden but remains accessible to
+assistive technologies. Use this for labels, descriptions, or
+instructions that sighted users do not need but screen reader users do.
+
+This approach is preferred over `display: none` or `visibility: hidden`,
+which remove content from the accessibility tree entirely.
+
+# View
+@docs view
+-}
+
+import Html
+import Html.Attributes as Attr
+
+
+{-| Render content that is visually hidden but accessible to screen
+readers.
+
+The element uses the well-established clip-rect technique: it occupies
+a 1x1 pixel area with hidden overflow, making it invisible to sighted
+users while remaining in the document flow for assistive technologies.
+
+    Ui.VisuallyHidden.view
+        [ Html.text "Opens in a new window" ]
+-}
+view : List (Html.Html msg) -> Html.Html msg
+view children =
+    Html.span
+        [ Attr.style "position" "absolute"
+        , Attr.style "width" "1px"
+        , Attr.style "height" "1px"
+        , Attr.style "padding" "0"
+        , Attr.style "margin" "-1px"
+        , Attr.style "overflow" "hidden"
+        , Attr.style "clip" "rect(0, 0, 0, 0)"
+        , Attr.style "white-space" "nowrap"
+        , Attr.style "border" "0"
+        ]
+        children
+
+
+{-| Render a text string that is visually hidden but accessible to screen
+readers.
+
+    Ui.VisuallyHidden.simple "Opens in a new window"
+-}
+simple : String -> Html.Html msg
+simple text =
+    view [ Html.text text ]

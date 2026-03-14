@@ -1,0 +1,572 @@
+module Ui.PinInput exposing
+    ( State, Msg(..), OutMsg(..)
+    , Config, ViewConfig
+    , init, update, view
+    , values, isComplete
+    , SimpleAttribute
+    , simple
+    , simpleLength, simpleMasked, simpleDisabled, simplePlaceholder
+    , simpleOnMsg
+    , simpleRenderContainer, simpleRenderField
+    , simpleHtmlAttributes
+    )
+
+{-| Accessible PIN/OTP input implementing a multi-field digit entry pattern.
+
+Provides automatic focus advancement on digit entry, backspace navigation,
+paste distribution across fields, and correct ARIA labels for each field
+(e.g., "Digit 1 of 4").
+
+# State
+@docs State, Msg, OutMsg
+
+# Configuration
+@docs Config, ViewConfig
+
+# TEA
+@docs init, update, view
+
+# Queries
+@docs values, isComplete
+-}
+
+import Html
+import Html.Attributes as Attr
+import Html.Events as Events
+import Json.Decode as Decode
+import Ui.Internal.Id as Id
+import Ui.Internal.Keys as Keys
+import Ui.Internal.KeyHandler as KeyHandler
+
+
+-- TYPES
+
+
+{-| Opaque component state. Store in your model. -}
+type State
+    = State StateRecord
+
+
+type alias StateRecord =
+    { values : List String
+    , focusedIndex : Int
+    , length : Int
+    }
+
+
+{-| Internal messages. Delegate to `update`.
+
+- `SetDigit Int String` — set a digit at the given field index
+- `FocusPrev` / `FocusNext` — navigate to the previous/next field
+- `FocusField Int` — focus a specific field by index
+- `ClearField Int` — clear the value at the given index
+- `Paste String` — distribute pasted characters across fields
+-}
+type Msg
+    = SetDigit Int String
+    | FocusPrev
+    | FocusNext
+    | FocusField Int
+    | ClearField Int
+    | Paste String
+
+
+{-| Meaningful events communicated to the parent.
+
+- `Completed String` — all fields are filled, carrying the concatenated value
+- `Changed (List String)` — individual field values changed
+-}
+type OutMsg
+    = Completed String
+    | Changed (List String)
+
+
+{-| Component configuration. -}
+type alias Config =
+    { id : String
+    , length : Int
+    , masked : Bool
+    , disabled : Bool
+    , placeholder : String
+    }
+
+
+{-| Rendering configuration. The parent provides functions that produce
+the actual HTML, receiving ARIA attributes to spread onto elements.
+
+- `container` — wraps all PIN fields
+- `field` — renders a single input field, receiving its index, state, and attrs
+-}
+type alias ViewConfig msg =
+    { toMsg : Msg -> msg
+    , container : List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg
+    , field : Int -> { value : String, isFocused : Bool } -> List (Html.Attribute msg) -> Html.Html msg
+    }
+
+
+-- INIT
+
+
+{-| Initialize PIN input state with empty fields of the configured length. -}
+init : Config -> State
+init config =
+    State
+        { values = List.repeat config.length ""
+        , focusedIndex = 0
+        , length = config.length
+        }
+
+
+-- UPDATE
+
+
+{-| Process an internal message. Returns updated state and an optional
+OutMsg. SetDigit auto-advances focus to the next field. Completed fires
+when all fields become non-empty, with the concatenated value. -}
+update : Config -> Msg -> State -> ( State, Maybe OutMsg )
+update config msg (State state) =
+    case msg of
+        SetDigit index val ->
+            let
+                char =
+                    String.left 1 val
+
+                newValues =
+                    setAt index char state.values
+
+                newFocused =
+                    if String.isEmpty char then
+                        state.focusedIndex
+                    else
+                        Basics.min (state.focusedIndex + 1) (state.length - 1)
+
+                newState =
+                    { state | values = newValues, focusedIndex = newFocused }
+
+                allFilled =
+                    List.all (\v -> not (String.isEmpty v)) newValues
+            in
+            if allFilled then
+                ( State newState, Just (Completed (String.concat newValues)) )
+            else
+                ( State newState, Just (Changed newValues) )
+
+        FocusPrev ->
+            let
+                newIndex =
+                    Basics.max 0 (state.focusedIndex - 1)
+            in
+            ( State { state | focusedIndex = newIndex }, Nothing )
+
+        FocusNext ->
+            let
+                newIndex =
+                    Basics.min (state.length - 1) (state.focusedIndex + 1)
+            in
+            ( State { state | focusedIndex = newIndex }, Nothing )
+
+        FocusField index ->
+            let
+                clamped =
+                    clampIndex state.length index
+            in
+            ( State { state | focusedIndex = clamped }, Nothing )
+
+        ClearField index ->
+            let
+                newValues =
+                    setAt index "" state.values
+
+                newFocused =
+                    Basics.max 0 (index - 1)
+            in
+            ( State { state | values = newValues, focusedIndex = newFocused }
+            , Just (Changed newValues)
+            )
+
+        Paste text ->
+            let
+                chars =
+                    String.split "" text
+
+                newValues =
+                    distributeChars state.focusedIndex chars state.values
+
+                filledCount =
+                    List.length (List.filter (\c -> not (String.isEmpty c)) chars)
+
+                newFocused =
+                    Basics.min (state.length - 1) (state.focusedIndex + filledCount)
+
+                newState =
+                    { state | values = newValues, focusedIndex = newFocused }
+
+                allFilled =
+                    List.all (\v -> not (String.isEmpty v)) newValues
+            in
+            if allFilled then
+                ( State newState, Just (Completed (String.concat newValues)) )
+            else
+                ( State newState, Just (Changed newValues) )
+
+
+clampIndex : Int -> Int -> Int
+clampIndex len index =
+    if index < 0 then
+        0
+    else if index >= len then
+        len - 1
+    else
+        index
+
+
+setAt : Int -> a -> List a -> List a
+setAt index val list =
+    setAtHelp index val list 0
+
+
+setAtHelp : Int -> a -> List a -> Int -> List a
+setAtHelp targetIndex val list currentIndex =
+    case list of
+        [] ->
+            []
+
+        x :: rest ->
+            if currentIndex == targetIndex then
+                val :: rest
+            else
+                x :: setAtHelp targetIndex val rest (currentIndex + 1)
+
+
+distributeChars : Int -> List String -> List String -> List String
+distributeChars startIndex chars fieldValues =
+    distributeCharsHelp startIndex chars fieldValues 0
+
+
+distributeCharsHelp : Int -> List String -> List String -> Int -> List String
+distributeCharsHelp startIndex chars fieldValues currentIndex =
+    case fieldValues of
+        [] ->
+            []
+
+        field :: restFields ->
+            if currentIndex >= startIndex then
+                case chars of
+                    [] ->
+                        field :: restFields
+
+                    c :: restChars ->
+                        let
+                            newVal =
+                                if String.isEmpty c then field else c
+                        in
+                        newVal :: distributeCharsHelp startIndex restChars restFields (currentIndex + 1)
+            else
+                field :: distributeCharsHelp startIndex chars restFields (currentIndex + 1)
+
+
+-- QUERIES
+
+
+{-| Get the current list of field values. Each element corresponds to
+one PIN digit field, containing either a single character or an empty string. -}
+values : State -> List String
+values (State state) =
+    state.values
+
+
+{-| Whether all fields have been filled with a non-empty value. -}
+isComplete : State -> Bool
+isComplete (State state) =
+    List.all (\v -> not (String.isEmpty v)) state.values
+
+
+-- VIEW
+
+
+{-| Render the PIN input fields with correct ARIA labels, keyboard
+navigation, and auto-advance behavior. -}
+view : Config -> ViewConfig msg -> State -> Html.Html msg
+view config viewCfg (State state) =
+    let
+        containerAttrs =
+            [ Attr.id config.id
+            ]
+
+        renderedFields =
+            viewFields config viewCfg state 0
+    in
+    viewCfg.container containerAttrs renderedFields
+
+
+viewFields : Config -> ViewConfig msg -> StateRecord -> Int -> List (Html.Html msg)
+viewFields config viewCfg state index =
+    if index >= state.length then
+        []
+    else
+        let
+            fieldVal =
+                getFieldAt index state.values
+
+            isFocused =
+                index == state.focusedIndex
+
+            fieldAttrs =
+                [ Attr.id (Id.option config.id index)
+                , Attr.attribute "aria-label" ("Digit " ++ String.fromInt (index + 1) ++ " of " ++ String.fromInt state.length)
+                , Attr.attribute "maxlength" "1"
+                , Attr.attribute "inputmode" "numeric"
+                , Attr.attribute "aria-disabled" (KeyHandler.boolStr config.disabled)
+                , Attr.tabindex (if isFocused then 0 else -1)
+                , Attr.value fieldVal
+                , if config.masked then
+                    Attr.type_ "password"
+                  else
+                    Attr.class ""
+                , if config.disabled then
+                    Attr.class ""
+                  else
+                    Events.onInput (\val -> viewCfg.toMsg (SetDigit index val))
+                , Events.onFocus (viewCfg.toMsg (FocusField index))
+                , pinFieldKeyDown config viewCfg index fieldVal
+                , onPaste viewCfg
+                ]
+
+            rendered =
+                viewCfg.field index { value = fieldVal, isFocused = isFocused } fieldAttrs
+        in
+        rendered :: viewFields config viewCfg state (index + 1)
+
+
+getFieldAt : Int -> List String -> String
+getFieldAt index list =
+    case list of
+        [] ->
+            ""
+
+        x :: rest ->
+            if index == 0 then
+                x
+            else
+                getFieldAt (index - 1) rest
+
+
+pinFieldKeyDown : Config -> ViewConfig msg -> Int -> String -> Html.Attribute msg
+pinFieldKeyDown config viewCfg index fieldVal =
+    Events.preventDefaultOn "keydown"
+        (Decode.field "keyCode" Decode.int
+            |> Decode.andThen (matchPinKey viewCfg index fieldVal)
+        )
+
+
+matchPinKey : ViewConfig msg -> Int -> String -> Int -> Decode.Decoder ( msg, Bool )
+matchPinKey viewCfg index fieldVal keyCode =
+    if keyCode == Keys.backspace then
+        if String.isEmpty fieldVal then
+            Decode.succeed ( viewCfg.toMsg FocusPrev, True )
+        else
+            Decode.succeed ( viewCfg.toMsg (ClearField index), True )
+    else if keyCode == Keys.arrowLeft then
+        Decode.succeed ( viewCfg.toMsg FocusPrev, True )
+    else if keyCode == Keys.arrowRight then
+        Decode.succeed ( viewCfg.toMsg FocusNext, True )
+    else
+        Decode.fail "Not a pin input key"
+
+
+{-| Handle paste events by extracting the input value after paste and
+distributing its characters across fields. Since clipboard data is not
+directly accessible via JSON decode in all frameworks, we read the
+target's value which will contain the pasted content. -}
+onPaste : ViewConfig msg -> Html.Attribute msg
+onPaste viewCfg =
+    Events.on "input"
+        (Decode.at [ "target", "value" ] Decode.string
+            |> Decode.andThen
+                (\val ->
+                    if String.length val > 1 then
+                        Decode.succeed (viewCfg.toMsg (Paste val))
+                    else
+                        Decode.fail "Not a paste"
+                )
+        )
+
+
+-- BUILDER API
+
+
+{-| Opaque attribute for configuring the simple PIN input builder. -}
+type SimpleAttribute msg
+    = SimpleAttribute (PinInputBuilder msg -> PinInputBuilder msg)
+
+
+{-| Builder record holding all configuration for `simple`. -}
+type alias PinInputBuilder msg =
+    { id : String
+    , label : String
+    , pinLength : Int
+    , masked : Bool
+    , disabled : Bool
+    , placeholder : String
+    , toMsg : Maybe (Msg -> msg)
+    , renderContainer : Maybe (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg)
+    , renderField : Maybe (Int -> { value : String, isFocused : Bool } -> List (Html.Attribute msg) -> Html.Html msg)
+    , htmlAttributes : List (Html.Attribute msg)
+    }
+
+
+{-| Render a PIN input with sensible defaults. When `simpleOnMsg` is
+provided the full interactive `view` is used; otherwise a static HTML
+representation is rendered. -}
+simple : String -> String -> List (SimpleAttribute msg) -> State -> Html.Html msg
+simple id label attrs state =
+    let
+        defaultBuilder =
+            { id = id
+            , label = label
+            , pinLength = 4
+            , masked = False
+            , disabled = False
+            , placeholder = ""
+            , toMsg = Nothing
+            , renderContainer = Nothing
+            , renderField = Nothing
+            , htmlAttributes = []
+            }
+
+        builder =
+            List.foldl (\(SimpleAttribute fn) b -> fn b) defaultBuilder attrs
+
+        containerRenderer =
+            Maybe.withDefault (\a c -> Html.div a c) builder.renderContainer
+
+        fieldRenderer =
+            Maybe.withDefault
+                (\_ fst a -> Html.input a [])
+                builder.renderField
+    in
+    case builder.toMsg of
+        Just wrap ->
+            let
+                config =
+                    { id = builder.id
+                    , length = builder.pinLength
+                    , masked = builder.masked
+                    , disabled = builder.disabled
+                    , placeholder = builder.placeholder
+                    }
+
+                viewCfg =
+                    { toMsg = wrap
+                    , container = containerRenderer
+                    , field = fieldRenderer
+                    }
+            in
+            view config viewCfg state
+
+        Nothing ->
+            simpleStaticPinInput builder containerRenderer fieldRenderer state
+
+
+simpleStaticPinInput :
+    PinInputBuilder msg
+    -> (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg)
+    -> (Int -> { value : String, isFocused : Bool } -> List (Html.Attribute msg) -> Html.Html msg)
+    -> State
+    -> Html.Html msg
+simpleStaticPinInput builder containerRenderer fieldRenderer (State state) =
+    let
+        containerAttrs =
+            [ Attr.id builder.id
+            , Attr.attribute "aria-label" builder.label
+            ] ++ builder.htmlAttributes
+
+        renderedFields =
+            staticPinFields builder fieldRenderer state 0
+    in
+    containerRenderer containerAttrs renderedFields
+
+
+staticPinFields :
+    PinInputBuilder msg
+    -> (Int -> { value : String, isFocused : Bool } -> List (Html.Attribute msg) -> Html.Html msg)
+    -> StateRecord
+    -> Int
+    -> List (Html.Html msg)
+staticPinFields builder fieldRenderer state index =
+    if index >= state.length then
+        []
+    else
+        let
+            fieldVal =
+                getFieldAt index state.values
+
+            isFocused =
+                index == state.focusedIndex
+
+            fieldAttrs =
+                [ Attr.id (Id.option builder.id index)
+                , Attr.attribute "aria-label" ("Digit " ++ String.fromInt (index + 1) ++ " of " ++ String.fromInt state.length)
+                , Attr.attribute "maxlength" "1"
+                , Attr.attribute "inputmode" "numeric"
+                , Attr.attribute "aria-disabled" (KeyHandler.boolStr builder.disabled)
+                , Attr.tabindex (if isFocused then 0 else -1)
+                , Attr.value fieldVal
+                , if builder.masked then
+                    Attr.type_ "password"
+                  else
+                    Attr.class ""
+                ]
+
+            rendered =
+                fieldRenderer index { value = fieldVal, isFocused = isFocused } fieldAttrs
+        in
+        rendered :: staticPinFields builder fieldRenderer state (index + 1)
+
+
+{-| Set the number of PIN fields. -}
+simpleLength : Int -> SimpleAttribute msg
+simpleLength n =
+    SimpleAttribute (\b -> { b | pinLength = n })
+
+
+{-| Enable masked (password) mode for PIN fields. -}
+simpleMasked : SimpleAttribute msg
+simpleMasked =
+    SimpleAttribute (\b -> { b | masked = True })
+
+
+{-| Disable the PIN input. -}
+simpleDisabled : SimpleAttribute msg
+simpleDisabled =
+    SimpleAttribute (\b -> { b | disabled = True })
+
+
+{-| Set the placeholder character for empty fields. -}
+simplePlaceholder : String -> SimpleAttribute msg
+simplePlaceholder p =
+    SimpleAttribute (\b -> { b | placeholder = p })
+
+
+{-| Provide a message wrapper to enable interactive behaviour. -}
+simpleOnMsg : (Msg -> msg) -> SimpleAttribute msg
+simpleOnMsg wrap =
+    SimpleAttribute (\b -> { b | toMsg = Just wrap })
+
+
+{-| Override the container renderer. -}
+simpleRenderContainer : (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderContainer fn =
+    SimpleAttribute (\b -> { b | renderContainer = Just fn })
+
+
+{-| Override the field renderer. -}
+simpleRenderField : (Int -> { value : String, isFocused : Bool } -> List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderField fn =
+    SimpleAttribute (\b -> { b | renderField = Just fn })
+
+
+{-| Add extra HTML attributes to the root element. -}
+simpleHtmlAttributes : List (Html.Attribute msg) -> SimpleAttribute msg
+simpleHtmlAttributes a =
+    SimpleAttribute (\b -> { b | htmlAttributes = b.htmlAttributes ++ a })

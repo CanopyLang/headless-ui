@@ -1,0 +1,22 @@
+module Test.KeyHandler exposing (main)
+
+import Ui.Internal.KeyHandler as KeyHandler
+import Test exposing (Test, describe, test)
+import Expect
+
+
+main : Test
+main =
+    describe "Ui.Internal.KeyHandler"
+        [ boolStrTests
+        ]
+
+
+boolStrTests : Test
+boolStrTests =
+    describe "boolStr"
+        [ test "True returns \"true\"" <| \_ ->
+            Expect.equal (KeyHandler.boolStr True) "true"
+        , test "False returns \"false\"" <| \_ ->
+            Expect.equal (KeyHandler.boolStr False) "false"
+        ]

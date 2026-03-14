@@ -3,6 +3,13 @@ module Ui.Popover exposing
     , Placement(..), Config, ViewConfig
     , init, update, view
     , open, close, isOpen
+    , SimpleAttribute
+    , simple
+    , simpleTriggerLabel, simpleContent, simplePlacement
+    , simpleNoCloseOnEscape
+    , simpleOnMsg
+    , simpleRenderTrigger, simpleRenderContent
+    , simpleHtmlAttributes
     )
 
 {-| Accessible popover implementing the WAI-ARIA Dialog (non-modal)
@@ -30,6 +37,7 @@ import Html.Events as Events
 import Json.Decode as Decode
 import Ui.Internal.Id as Id
 import Ui.Internal.Keys as Keys
+import Ui.Internal.KeyHandler as KeyHandler
 
 
 -- TYPES
@@ -162,7 +170,7 @@ view config viewCfg (State state) =
     let
         triggerAttrs =
             [ Attr.attribute "aria-haspopup" "dialog"
-            , Attr.attribute "aria-expanded" (boolStr state.isOpen)
+            , Attr.attribute "aria-expanded" (KeyHandler.boolStr state.isOpen)
             , Attr.attribute "aria-controls" (Id.content config.id)
             , Attr.id (Id.trigger config.id)
             , Events.onClick (viewCfg.toMsg TogglePopover)
@@ -189,16 +197,8 @@ view config viewCfg (State state) =
 escapeHandler : ViewConfig msg -> StateRecord -> Html.Attribute msg
 escapeHandler viewCfg state =
     if state.closeOnEscape then
-        Events.preventDefaultOn "keydown"
-            (Decode.field "keyCode" Decode.int
-                |> Decode.andThen
-                    (\keyCode ->
-                        if keyCode == Keys.escape then
-                            Decode.succeed ( viewCfg.toMsg EscapePressed, True )
-                        else
-                            Decode.fail "Not escape"
-                    )
-            )
+        KeyHandler.preventDefaultOnKeyDown viewCfg.toMsg
+            [ ( Keys.escape, EscapePressed ) ]
     else
         Attr.class ""
 
@@ -220,6 +220,132 @@ placementStr placement =
         RightEnd -> "right-end"
 
 
-boolStr : Bool -> String
-boolStr val =
-    if val then "true" else "false"
+-- BUILDER API
+
+
+{-| Opaque attribute for configuring the simple popover builder. -}
+type SimpleAttribute msg
+    = SimpleAttribute (PopoverBuilder msg -> PopoverBuilder msg)
+
+
+{-| Builder record holding all configuration for `simple`. -}
+type alias PopoverBuilder msg =
+    { id : String
+    , triggerLabel : String
+    , content : Maybe (Html.Html msg)
+    , placement : Placement
+    , closeOnEscape : Bool
+    , toMsg : Maybe (Msg -> msg)
+    , renderTrigger : Maybe (List (Html.Attribute msg) -> Html.Html msg)
+    , renderContent : Maybe (List (Html.Attribute msg) -> Html.Html msg)
+    , htmlAttributes : List (Html.Attribute msg)
+    }
+
+
+{-| Render a popover with sensible defaults. When a `simpleOnMsg` is
+provided the full interactive `view` is used; otherwise a static HTML
+representation is rendered with the popover content hidden. -}
+simple : String -> List (SimpleAttribute msg) -> State -> Html.Html msg
+simple id attrs state =
+    let
+        defaultBuilder =
+            { id = id
+            , triggerLabel = "Open"
+            , content = Nothing
+            , placement = Bottom
+            , closeOnEscape = True
+            , toMsg = Nothing
+            , renderTrigger = Nothing
+            , renderContent = Nothing
+            , htmlAttributes = []
+            }
+
+        builder =
+            List.foldl (\(SimpleAttribute fn) b -> fn b) defaultBuilder attrs
+
+        triggerRenderer =
+            Maybe.withDefault (\a -> Html.button a [ Html.text builder.triggerLabel ]) builder.renderTrigger
+
+        contentRenderer =
+            Maybe.withDefault (\a -> Html.div a [ Maybe.withDefault (Html.text "") builder.content ]) builder.renderContent
+    in
+    case builder.toMsg of
+        Just wrap ->
+            let
+                config =
+                    { id = builder.id
+                    , placement = builder.placement
+                    , closeOnEscape = builder.closeOnEscape
+                    }
+
+                viewCfg =
+                    { toMsg = wrap
+                    , trigger = triggerRenderer
+                    , content = contentRenderer
+                    }
+            in
+            view config viewCfg state
+
+        Nothing ->
+            Html.div builder.htmlAttributes
+                [ triggerRenderer
+                    [ Attr.attribute "aria-haspopup" "dialog"
+                    , Attr.attribute "aria-expanded" "false"
+                    , Attr.attribute "aria-controls" (Id.content builder.id)
+                    , Attr.id (Id.trigger builder.id)
+                    ]
+                , contentRenderer
+                    [ Attr.attribute "role" "dialog"
+                    , Attr.id (Id.content builder.id)
+                    , Attr.attribute "data-placement" (placementStr builder.placement)
+                    , Attr.style "display" "none"
+                    ]
+                ]
+
+
+{-| Set the trigger button label. -}
+simpleTriggerLabel : String -> SimpleAttribute msg
+simpleTriggerLabel l =
+    SimpleAttribute (\b -> { b | triggerLabel = l })
+
+
+{-| Set the popover body content. -}
+simpleContent : Html.Html msg -> SimpleAttribute msg
+simpleContent c =
+    SimpleAttribute (\b -> { b | content = Just c })
+
+
+{-| Set the popover placement. -}
+simplePlacement : Placement -> SimpleAttribute msg
+simplePlacement p =
+    SimpleAttribute (\b -> { b | placement = p })
+
+
+{-| Disable closing on Escape key. -}
+simpleNoCloseOnEscape : SimpleAttribute msg
+simpleNoCloseOnEscape =
+    SimpleAttribute (\b -> { b | closeOnEscape = False })
+
+
+{-| Provide a message wrapper to enable interactive behaviour. -}
+simpleOnMsg : (Msg -> msg) -> SimpleAttribute msg
+simpleOnMsg wrap =
+    SimpleAttribute (\b -> { b | toMsg = Just wrap })
+
+
+{-| Override the trigger renderer. -}
+simpleRenderTrigger : (List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderTrigger fn =
+    SimpleAttribute (\b -> { b | renderTrigger = Just fn })
+
+
+{-| Override the content renderer. -}
+simpleRenderContent : (List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderContent fn =
+    SimpleAttribute (\b -> { b | renderContent = Just fn })
+
+
+{-| Add extra HTML attributes to the root element. -}
+simpleHtmlAttributes : List (Html.Attribute msg) -> SimpleAttribute msg
+simpleHtmlAttributes a =
+    SimpleAttribute (\b -> { b | htmlAttributes = b.htmlAttributes ++ a })

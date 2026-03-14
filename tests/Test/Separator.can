@@ -1,0 +1,68 @@
+module Test.Separator exposing (main)
+
+import Ui.Separator as Separator
+import Test exposing (Test, describe, test)
+import Expect
+
+
+main : Test
+main =
+    describe "Ui.Separator"
+        [ viewTests
+        , simpleTests
+        ]
+
+
+viewTests : Test
+viewTests =
+    describe "view"
+        [ test "horizontal decorative renders" <| \_ ->
+            let
+                _ = Separator.view { orientation = Separator.Horizontal, decorative = True } []
+            in
+            Expect.pass
+        , test "vertical decorative renders" <| \_ ->
+            let
+                _ = Separator.view { orientation = Separator.Vertical, decorative = True } []
+            in
+            Expect.pass
+        , test "horizontal non-decorative renders" <| \_ ->
+            let
+                _ = Separator.view { orientation = Separator.Horizontal, decorative = False } []
+            in
+            Expect.pass
+        , test "vertical non-decorative renders" <| \_ ->
+            let
+                _ = Separator.view { orientation = Separator.Vertical, decorative = False } []
+            in
+            Expect.pass
+        ]
+
+
+simpleTests : Test
+simpleTests =
+    describe "simple"
+        [ test "simple default renders horizontal decorative" <| \_ ->
+            let
+                _ = Separator.simple []
+            in
+            Expect.pass
+        , test "simple vertical renders" <| \_ ->
+            let
+                _ = Separator.simple [ Separator.simpleVertical ]
+            in
+            Expect.pass
+        , test "simple non-decorative renders" <| \_ ->
+            let
+                _ = Separator.simple [ Separator.simpleNonDecorative ]
+            in
+            Expect.pass
+        , test "simple vertical non-decorative renders" <| \_ ->
+            let
+                _ = Separator.simple
+                        [ Separator.simpleVertical
+                        , Separator.simpleNonDecorative
+                        ]
+            in
+            Expect.pass
+        ]

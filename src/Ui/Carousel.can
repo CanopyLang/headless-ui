@@ -1,0 +1,632 @@
+module Ui.Carousel exposing
+    ( State, Msg(..), OutMsg(..)
+    , Config, ViewConfig
+    , init, update, view
+    , currentSlide, slideCount, isAutoPlaying
+    , SimpleAttribute
+    , simple
+    , simpleSlide, simpleLoop, simpleAutoPlay, simpleLabel
+    , simpleOnMsg
+    , simpleRenderContainer, simpleRenderSlideList, simpleRenderSlide
+    , simpleRenderPrevButton, simpleRenderNextButton
+    , simpleRenderIndicators, simpleRenderIndicator
+    , simpleHtmlAttributes
+    )
+
+{-| Headless carousel (sliding content viewer) with WAI-ARIA live region
+support.
+
+Provides prev/next navigation, slide indicators, optional looping, and
+auto-play control. All rendering is delegated to the parent; this module
+supplies the correct ARIA attributes and keyboard bindings.
+
+# State
+@docs State, Msg, OutMsg
+
+# Configuration
+@docs Config, ViewConfig
+
+# TEA
+@docs init, update, view
+
+# Queries
+@docs currentSlide, slideCount, isAutoPlaying
+-}
+
+import Html
+import Html.Attributes as Attr
+import Html.Events as Events
+import Json.Decode as Decode
+import Ui.Internal.Id as Id
+import Ui.Internal.Keys as Keys
+import Ui.Internal.KeyHandler as KeyHandler
+
+
+-- TYPES
+
+
+{-| Opaque component state. Store in your model. -}
+type State
+    = State StateRecord
+
+
+type alias StateRecord =
+    { currentSlide : Int
+    , slideCount : Int
+    , autoPlay : Bool
+    }
+
+
+{-| Opaque internal messages. Delegate to `update`. -}
+type Msg
+    = NextSlide
+    | PrevSlide
+    | GoToSlide Int
+    | ToggleAutoPlay
+    | StopAutoPlay
+    | StartAutoPlay
+
+
+{-| Meaningful events communicated to the parent when the active slide
+changes. -}
+type OutMsg
+    = SlideChanged Int
+
+
+{-| Component configuration. -}
+type alias Config =
+    { id : String
+    , slideCount : Int
+    , loop : Bool
+    , autoPlay : Bool
+    , label : String
+    }
+
+
+{-| Rendering configuration. The parent provides functions that produce
+the actual HTML, receiving ARIA attributes to spread onto elements. -}
+type alias ViewConfig msg =
+    { toMsg : Msg -> msg
+    , container : List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg
+    , slideList : List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg
+    , slide : Int -> { isCurrent : Bool } -> List (Html.Attribute msg) -> Html.Html msg
+    , prevButton : { disabled : Bool } -> List (Html.Attribute msg) -> Html.Html msg
+    , nextButton : { disabled : Bool } -> List (Html.Attribute msg) -> Html.Html msg
+    , indicators : List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg
+    , indicator : Int -> { isCurrent : Bool } -> List (Html.Attribute msg) -> Html.Html msg
+    }
+
+
+-- INIT
+
+
+{-| Initialize carousel state from configuration. Starts at slide 0
+with auto-play set according to the config. -}
+init : Config -> State
+init config =
+    State
+        { currentSlide = 0
+        , slideCount = config.slideCount
+        , autoPlay = config.autoPlay
+        }
+
+
+-- UPDATE
+
+
+{-| Process an internal message. Returns updated state and an optional
+OutMsg when the current slide changes. -}
+update : Config -> Msg -> State -> ( State, Maybe OutMsg )
+update config msg (State state) =
+    case msg of
+        NextSlide ->
+            goToSlide config state (state.currentSlide + 1)
+
+        PrevSlide ->
+            goToSlide config state (state.currentSlide - 1)
+
+        GoToSlide index ->
+            goToSlide config state index
+
+        ToggleAutoPlay ->
+            ( State { state | autoPlay = not state.autoPlay }
+            , Nothing
+            )
+
+        StopAutoPlay ->
+            ( State { state | autoPlay = False }
+            , Nothing
+            )
+
+        StartAutoPlay ->
+            ( State { state | autoPlay = True }
+            , Nothing
+            )
+
+
+goToSlide : Config -> StateRecord -> Int -> ( State, Maybe OutMsg )
+goToSlide config state target =
+    let
+        maxIndex =
+            state.slideCount - 1
+
+        clamped =
+            if config.loop then
+                wrapIndex state.slideCount target
+            else
+                clampInt 0 maxIndex target
+    in
+    if clamped == state.currentSlide then
+        ( State state, Nothing )
+    else
+        ( State { state | currentSlide = clamped }
+        , Just (SlideChanged clamped)
+        )
+
+
+wrapIndex : Int -> Int -> Int
+wrapIndex count index =
+    if count <= 0 then
+        0
+    else
+        modBy count ((modBy count index) + count)
+
+
+clampInt : Int -> Int -> Int -> Int
+clampInt lo hi val =
+    if val < lo then
+        lo
+    else if val > hi then
+        hi
+    else
+        val
+
+
+-- QUERIES
+
+
+{-| Get the zero-indexed current slide number. -}
+currentSlide : State -> Int
+currentSlide (State state) =
+    state.currentSlide
+
+
+{-| Get the total number of slides. -}
+slideCount : State -> Int
+slideCount (State state) =
+    state.slideCount
+
+
+{-| Whether auto-play is currently enabled. -}
+isAutoPlaying : State -> Bool
+isAutoPlaying (State state) =
+    state.autoPlay
+
+
+-- VIEW
+
+
+{-| Render the carousel with correct ARIA attributes and keyboard
+navigation. -}
+view : Config -> ViewConfig msg -> State -> Html.Html msg
+view config viewCfg (State state) =
+    let
+        isFirst =
+            state.currentSlide <= 0
+
+        isLast =
+            state.currentSlide >= state.slideCount - 1
+
+        prevDisabled =
+            not config.loop && isFirst
+
+        nextDisabled =
+            not config.loop && isLast
+
+        containerAttrs =
+            [ Attr.attribute "role" "region"
+            , Attr.attribute "aria-roledescription" "carousel"
+            , Attr.attribute "aria-label" config.label
+            , Attr.id config.id
+            , KeyHandler.preventDefaultOnKeyDown viewCfg.toMsg
+                [ ( Keys.arrowLeft, PrevSlide )
+                , ( Keys.arrowRight, NextSlide )
+                ]
+            ]
+
+        liveValue =
+            if state.autoPlay then "off" else "polite"
+
+        slideListAttrs =
+            [ Attr.attribute "aria-live" liveValue ]
+
+        renderedSlides =
+            List.map (viewSlide config viewCfg state) (List.range 0 (state.slideCount - 1))
+
+        prevAttrs =
+            [ Attr.attribute "aria-label" "Previous slide"
+            , Attr.attribute "aria-disabled" (KeyHandler.boolStr prevDisabled)
+            , if prevDisabled then
+                Attr.class ""
+              else
+                Events.onClick (viewCfg.toMsg PrevSlide)
+            ]
+
+        nextAttrs =
+            [ Attr.attribute "aria-label" "Next slide"
+            , Attr.attribute "aria-disabled" (KeyHandler.boolStr nextDisabled)
+            , if nextDisabled then
+                Attr.class ""
+              else
+                Events.onClick (viewCfg.toMsg NextSlide)
+            ]
+
+        renderedIndicators =
+            List.map (viewIndicator config viewCfg state) (List.range 0 (state.slideCount - 1))
+
+        indicatorAttrs =
+            [ Attr.attribute "role" "tablist"
+            , Attr.attribute "aria-label" "Slides"
+            ]
+    in
+    viewCfg.container containerAttrs
+        [ viewCfg.prevButton { disabled = prevDisabled } prevAttrs
+        , viewCfg.slideList slideListAttrs renderedSlides
+        , viewCfg.nextButton { disabled = nextDisabled } nextAttrs
+        , viewCfg.indicators indicatorAttrs renderedIndicators
+        ]
+
+
+viewSlide : Config -> ViewConfig msg -> StateRecord -> Int -> Html.Html msg
+viewSlide config viewCfg state index =
+    let
+        isCurrent =
+            index == state.currentSlide
+
+        slideLabel =
+            "Slide " ++ String.fromInt (index + 1) ++ " of " ++ String.fromInt state.slideCount
+
+        attrs =
+            [ Attr.attribute "role" "group"
+            , Attr.attribute "aria-roledescription" "slide"
+            , Attr.attribute "aria-label" slideLabel
+            , Attr.attribute "aria-hidden" (KeyHandler.boolStr (not isCurrent))
+            ]
+    in
+    viewCfg.slide index { isCurrent = isCurrent } attrs
+
+
+viewIndicator : Config -> ViewConfig msg -> StateRecord -> Int -> Html.Html msg
+viewIndicator config viewCfg state index =
+    let
+        isCurrent =
+            index == state.currentSlide
+
+        indicatorLabel =
+            "Go to slide " ++ String.fromInt (index + 1)
+
+        attrs =
+            [ Attr.attribute "role" "tab"
+            , Attr.attribute "aria-selected" (KeyHandler.boolStr isCurrent)
+            , Attr.attribute "aria-label" indicatorLabel
+            , Events.onClick (viewCfg.toMsg (GoToSlide index))
+            ]
+    in
+    viewCfg.indicator index { isCurrent = isCurrent } attrs
+
+
+-- BUILDER API
+
+
+{-| Opaque attribute for configuring the simple carousel builder. -}
+type SimpleAttribute msg
+    = SimpleAttribute (CarouselBuilder msg -> CarouselBuilder msg)
+
+
+{-| A slide entry combining an index key with content for the simple API. -}
+type alias SlideEntry msg =
+    { content : Html.Html msg
+    }
+
+
+{-| Builder record holding all configuration for `simple`. -}
+type alias CarouselBuilder msg =
+    { id : String
+    , slides : List (SlideEntry msg)
+    , loop : Bool
+    , autoPlay : Bool
+    , carouselLabel : String
+    , toMsg : Maybe (Msg -> msg)
+    , renderContainer : Maybe (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg)
+    , renderSlideList : Maybe (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg)
+    , renderSlide : Maybe (Int -> { isCurrent : Bool } -> List (Html.Attribute msg) -> Html.Html msg)
+    , renderPrevButton : Maybe ({ disabled : Bool } -> List (Html.Attribute msg) -> Html.Html msg)
+    , renderNextButton : Maybe ({ disabled : Bool } -> List (Html.Attribute msg) -> Html.Html msg)
+    , renderIndicators : Maybe (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg)
+    , renderIndicator : Maybe (Int -> { isCurrent : Bool } -> List (Html.Attribute msg) -> Html.Html msg)
+    , htmlAttributes : List (Html.Attribute msg)
+    }
+
+
+{-| Render a carousel with sensible defaults. When `simpleOnMsg` is
+provided the full interactive `view` is used; otherwise a static HTML
+representation is rendered. -}
+simple : String -> List (SimpleAttribute msg) -> State -> Html.Html msg
+simple id attrs state =
+    let
+        defaultBuilder =
+            { id = id
+            , slides = []
+            , loop = False
+            , autoPlay = False
+            , carouselLabel = "Carousel"
+            , toMsg = Nothing
+            , renderContainer = Nothing
+            , renderSlideList = Nothing
+            , renderSlide = Nothing
+            , renderPrevButton = Nothing
+            , renderNextButton = Nothing
+            , renderIndicators = Nothing
+            , renderIndicator = Nothing
+            , htmlAttributes = []
+            }
+
+        builder =
+            List.foldl (\(SimpleAttribute fn) b -> fn b) defaultBuilder attrs
+
+        numSlides =
+            List.length builder.slides
+
+        slideContentAt index =
+            List.indexedMap
+                (\i entry ->
+                    if i == index then
+                        Just entry.content
+                    else
+                        Nothing
+                )
+                builder.slides
+                |> List.filterMap identity
+                |> List.head
+                |> Maybe.withDefault (Html.text "")
+
+        containerRenderer =
+            Maybe.withDefault (\a c -> Html.div a c) builder.renderContainer
+
+        slideListRenderer =
+            Maybe.withDefault (\a c -> Html.div a c) builder.renderSlideList
+
+        slideRenderer =
+            Maybe.withDefault
+                (\index _ a -> Html.div a [ slideContentAt index ])
+                builder.renderSlide
+
+        prevButtonRenderer =
+            Maybe.withDefault
+                (\_ a -> Html.button a [ Html.text "Previous" ])
+                builder.renderPrevButton
+
+        nextButtonRenderer =
+            Maybe.withDefault
+                (\_ a -> Html.button a [ Html.text "Next" ])
+                builder.renderNextButton
+
+        indicatorsRenderer =
+            Maybe.withDefault (\a c -> Html.div a c) builder.renderIndicators
+
+        indicatorRenderer =
+            Maybe.withDefault
+                (\index _ a ->
+                    Html.button a
+                        [ Html.text (String.fromInt (index + 1)) ]
+                )
+                builder.renderIndicator
+    in
+    case builder.toMsg of
+        Just wrap ->
+            let
+                config =
+                    { id = builder.id
+                    , slideCount = numSlides
+                    , loop = builder.loop
+                    , autoPlay = builder.autoPlay
+                    , label = builder.carouselLabel
+                    }
+
+                viewCfg =
+                    { toMsg = wrap
+                    , container = containerRenderer
+                    , slideList = slideListRenderer
+                    , slide = slideRenderer
+                    , prevButton = prevButtonRenderer
+                    , nextButton = nextButtonRenderer
+                    , indicators = indicatorsRenderer
+                    , indicator = indicatorRenderer
+                    }
+            in
+            view config viewCfg state
+
+        Nothing ->
+            simpleStaticCarousel builder numSlides containerRenderer slideListRenderer slideRenderer prevButtonRenderer nextButtonRenderer indicatorsRenderer indicatorRenderer state
+
+
+simpleStaticCarousel :
+    CarouselBuilder msg
+    -> Int
+    -> (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg)
+    -> (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg)
+    -> (Int -> { isCurrent : Bool } -> List (Html.Attribute msg) -> Html.Html msg)
+    -> ({ disabled : Bool } -> List (Html.Attribute msg) -> Html.Html msg)
+    -> ({ disabled : Bool } -> List (Html.Attribute msg) -> Html.Html msg)
+    -> (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg)
+    -> (Int -> { isCurrent : Bool } -> List (Html.Attribute msg) -> Html.Html msg)
+    -> State
+    -> Html.Html msg
+simpleStaticCarousel builder numSlides containerRenderer slideListRenderer slideRenderer prevButtonRenderer nextButtonRenderer indicatorsRenderer indicatorRenderer (State state) =
+    let
+        isFirst =
+            state.currentSlide <= 0
+
+        isLast =
+            state.currentSlide >= numSlides - 1
+
+        prevDisabled =
+            not builder.loop && isFirst
+
+        nextDisabled =
+            not builder.loop && isLast
+
+        containerAttrs =
+            [ Attr.attribute "role" "region"
+            , Attr.attribute "aria-roledescription" "carousel"
+            , Attr.attribute "aria-label" builder.carouselLabel
+            , Attr.id builder.id
+            ] ++ builder.htmlAttributes
+
+        liveValue =
+            if state.autoPlay then "off" else "polite"
+
+        slideListAttrs =
+            [ Attr.attribute "aria-live" liveValue ]
+
+        renderedSlides =
+            List.map
+                (\index ->
+                    let
+                        isCurrent =
+                            index == state.currentSlide
+
+                        slideLabel =
+                            "Slide " ++ String.fromInt (index + 1) ++ " of " ++ String.fromInt numSlides
+
+                        attrs =
+                            [ Attr.attribute "role" "group"
+                            , Attr.attribute "aria-roledescription" "slide"
+                            , Attr.attribute "aria-label" slideLabel
+                            , Attr.attribute "aria-hidden" (KeyHandler.boolStr (not isCurrent))
+                            ]
+                    in
+                    slideRenderer index { isCurrent = isCurrent } attrs
+                )
+                (List.range 0 (numSlides - 1))
+
+        prevAttrs =
+            [ Attr.attribute "aria-label" "Previous slide"
+            , Attr.attribute "aria-disabled" (KeyHandler.boolStr prevDisabled)
+            ]
+
+        nextAttrs =
+            [ Attr.attribute "aria-label" "Next slide"
+            , Attr.attribute "aria-disabled" (KeyHandler.boolStr nextDisabled)
+            ]
+
+        renderedIndicators =
+            List.map
+                (\index ->
+                    let
+                        isCurrent =
+                            index == state.currentSlide
+
+                        indicatorLabel =
+                            "Go to slide " ++ String.fromInt (index + 1)
+
+                        attrs =
+                            [ Attr.attribute "role" "tab"
+                            , Attr.attribute "aria-selected" (KeyHandler.boolStr isCurrent)
+                            , Attr.attribute "aria-label" indicatorLabel
+                            ]
+                    in
+                    indicatorRenderer index { isCurrent = isCurrent } attrs
+                )
+                (List.range 0 (numSlides - 1))
+
+        indicatorAttrs =
+            [ Attr.attribute "role" "tablist"
+            , Attr.attribute "aria-label" "Slides"
+            ]
+    in
+    containerRenderer containerAttrs
+        [ prevButtonRenderer { disabled = prevDisabled } prevAttrs
+        , slideListRenderer slideListAttrs renderedSlides
+        , nextButtonRenderer { disabled = nextDisabled } nextAttrs
+        , indicatorsRenderer indicatorAttrs renderedIndicators
+        ]
+
+
+{-| Add a slide to the carousel. Slides are rendered in the order they
+are added. -}
+simpleSlide : Html.Html msg -> SimpleAttribute msg
+simpleSlide content =
+    SimpleAttribute (\b -> { b | slides = b.slides ++ [ { content = content } ] })
+
+
+{-| Enable looping so the carousel wraps around at both ends. -}
+simpleLoop : SimpleAttribute msg
+simpleLoop =
+    SimpleAttribute (\b -> { b | loop = True })
+
+
+{-| Enable auto-play on the carousel. -}
+simpleAutoPlay : SimpleAttribute msg
+simpleAutoPlay =
+    SimpleAttribute (\b -> { b | autoPlay = True })
+
+
+{-| Set the carousel's accessible label. -}
+simpleLabel : String -> SimpleAttribute msg
+simpleLabel lbl =
+    SimpleAttribute (\b -> { b | carouselLabel = lbl })
+
+
+{-| Provide a message wrapper to enable interactive behaviour. -}
+simpleOnMsg : (Msg -> msg) -> SimpleAttribute msg
+simpleOnMsg wrap =
+    SimpleAttribute (\b -> { b | toMsg = Just wrap })
+
+
+{-| Override the container renderer. -}
+simpleRenderContainer : (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderContainer fn =
+    SimpleAttribute (\b -> { b | renderContainer = Just fn })
+
+
+{-| Override the slide list renderer. -}
+simpleRenderSlideList : (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderSlideList fn =
+    SimpleAttribute (\b -> { b | renderSlideList = Just fn })
+
+
+{-| Override the individual slide renderer. -}
+simpleRenderSlide : (Int -> { isCurrent : Bool } -> List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderSlide fn =
+    SimpleAttribute (\b -> { b | renderSlide = Just fn })
+
+
+{-| Override the previous button renderer. -}
+simpleRenderPrevButton : ({ disabled : Bool } -> List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderPrevButton fn =
+    SimpleAttribute (\b -> { b | renderPrevButton = Just fn })
+
+
+{-| Override the next button renderer. -}
+simpleRenderNextButton : ({ disabled : Bool } -> List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderNextButton fn =
+    SimpleAttribute (\b -> { b | renderNextButton = Just fn })
+
+
+{-| Override the indicators container renderer. -}
+simpleRenderIndicators : (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderIndicators fn =
+    SimpleAttribute (\b -> { b | renderIndicators = Just fn })
+
+
+{-| Override the individual indicator renderer. -}
+simpleRenderIndicator : (Int -> { isCurrent : Bool } -> List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderIndicator fn =
+    SimpleAttribute (\b -> { b | renderIndicator = Just fn })
+
+
+{-| Add extra HTML attributes to the root element. -}
+simpleHtmlAttributes : List (Html.Attribute msg) -> SimpleAttribute msg
+simpleHtmlAttributes a =
+    SimpleAttribute (\b -> { b | htmlAttributes = b.htmlAttributes ++ a })

@@ -1,0 +1,232 @@
+module Test.Table exposing (main)
+
+import Ui.Table as Table
+import Html
+import Test exposing (Test, describe, test)
+import Expect
+
+
+main : Test
+main =
+    describe "Ui.Table"
+        [ simpleTests
+        , initTests
+        , sortTests
+        , navigationTests
+        , queryTests
+        , viewTests
+        ]
+
+
+simpleTests : Test
+simpleTests =
+    describe "simple"
+        [ test "simple static" <| \_ ->
+            let
+                state = Table.init sampleConfig
+                _ = Table.simple "test-table" [] state
+            in
+            Expect.pass
+        , test "simple interactive" <| \_ ->
+            let
+                state = Table.init sampleConfig
+                _ = Table.simple "test-table"
+                        [ Table.simpleOnMsg identity ]
+                        state
+            in
+            Expect.pass
+        ]
+
+
+sampleConfig : Table.Config
+sampleConfig =
+    { id = "test-table"
+    , columns =
+        [ { id = "name", label = "Name", sortable = True }
+        , { id = "age", label = "Age", sortable = True }
+        , { id = "email", label = "Email", sortable = False }
+        ]
+    , rowCount = 5
+    , label = "Users table"
+    }
+
+
+initTests : Test
+initTests =
+    describe "init"
+        [ test "has no sort column" <| \_ ->
+            Expect.equal (Table.sortColumn (Table.init sampleConfig)) Nothing
+        , test "sortDirection is None" <| \_ ->
+            Expect.equal (Table.sortDirection (Table.init sampleConfig)) Table.None
+        ]
+
+
+sortTests : Test
+sortTests =
+    describe "sorting"
+        [ test "SortBy sortable column sets sort" <| \_ ->
+            let
+                ( state, _ ) = Table.update sampleConfig (Table.SortBy "name") (Table.init sampleConfig)
+            in
+            Expect.equal (Table.sortColumn state) (Just "name")
+        , test "SortBy produces SortChanged" <| \_ ->
+            let
+                ( _, outMsg ) = Table.update sampleConfig (Table.SortBy "name") (Table.init sampleConfig)
+            in
+            Expect.equal outMsg (Just (Table.SortChanged "name" Table.Ascending))
+        , test "SortBy toggles None to Ascending" <| \_ ->
+            let
+                ( state, _ ) = Table.update sampleConfig (Table.SortBy "name") (Table.init sampleConfig)
+            in
+            Expect.equal (Table.sortDirection state) Table.Ascending
+        , test "SortBy toggles Ascending to Descending" <| \_ ->
+            let
+                ( s1, _ ) = Table.update sampleConfig (Table.SortBy "name") (Table.init sampleConfig)
+                ( s2, _ ) = Table.update sampleConfig (Table.SortBy "name") s1
+            in
+            Expect.equal (Table.sortDirection s2) Table.Descending
+        , test "SortBy toggles Descending to None" <| \_ ->
+            let
+                ( s1, _ ) = Table.update sampleConfig (Table.SortBy "name") (Table.init sampleConfig)
+                ( s2, _ ) = Table.update sampleConfig (Table.SortBy "name") s1
+                ( s3, _ ) = Table.update sampleConfig (Table.SortBy "name") s2
+            in
+            Expect.equal (Table.sortDirection s3) Table.None
+        , test "SortBy toggles Descending clears sort column" <| \_ ->
+            let
+                ( s1, _ ) = Table.update sampleConfig (Table.SortBy "name") (Table.init sampleConfig)
+                ( s2, _ ) = Table.update sampleConfig (Table.SortBy "name") s1
+                ( s3, _ ) = Table.update sampleConfig (Table.SortBy "name") s2
+            in
+            Expect.equal (Table.sortColumn s3) Nothing
+        , test "SortBy non-sortable column does nothing" <| \_ ->
+            let
+                ( _, outMsg ) = Table.update sampleConfig (Table.SortBy "email") (Table.init sampleConfig)
+            in
+            Expect.equal outMsg Nothing
+        , test "SortBy non-sortable column preserves sort state" <| \_ ->
+            let
+                ( state, _ ) = Table.update sampleConfig (Table.SortBy "email") (Table.init sampleConfig)
+            in
+            Expect.equal (Table.sortColumn state) Nothing
+        ]
+
+
+navigationTests : Test
+navigationTests =
+    describe "navigation"
+        [ test "MoveDown increments focused row" <| \_ ->
+            let
+                ( state, _ ) = Table.update sampleConfig Table.MoveDown (Table.init sampleConfig)
+            in
+            Expect.equal (Table.focusedRow state) 1
+        , test "MoveRight increments focused col" <| \_ ->
+            let
+                ( state, _ ) = Table.update sampleConfig Table.MoveRight (Table.init sampleConfig)
+            in
+            Expect.equal (Table.focusedCol state) 1
+        , test "MoveUp decrements focused row" <| \_ ->
+            let
+                ( s1, _ ) = Table.update sampleConfig (Table.FocusCell 2 0) (Table.init sampleConfig)
+                ( s2, _ ) = Table.update sampleConfig Table.MoveUp s1
+            in
+            Expect.equal (Table.focusedRow s2) 1
+        , test "MoveUp at top clamps at 0" <| \_ ->
+            let
+                ( state, _ ) = Table.update sampleConfig Table.MoveUp (Table.init sampleConfig)
+            in
+            Expect.equal (Table.focusedRow state) 0
+        , test "MoveLeft decrements focused col" <| \_ ->
+            let
+                ( s1, _ ) = Table.update sampleConfig (Table.FocusCell 0 2) (Table.init sampleConfig)
+                ( s2, _ ) = Table.update sampleConfig Table.MoveLeft s1
+            in
+            Expect.equal (Table.focusedCol s2) 1
+        , test "MoveLeft at leftmost clamps at 0" <| \_ ->
+            let
+                ( state, _ ) = Table.update sampleConfig Table.MoveLeft (Table.init sampleConfig)
+            in
+            Expect.equal (Table.focusedCol state) 0
+        , test "MoveDown clamps at last row" <| \_ ->
+            let
+                ( s1, _ ) = Table.update sampleConfig (Table.FocusCell 4 0) (Table.init sampleConfig)
+                ( s2, _ ) = Table.update sampleConfig Table.MoveDown s1
+            in
+            Expect.equal (Table.focusedRow s2) 4
+        , test "MoveRight clamps at last col" <| \_ ->
+            let
+                ( s1, _ ) = Table.update sampleConfig (Table.FocusCell 0 2) (Table.init sampleConfig)
+                ( s2, _ ) = Table.update sampleConfig Table.MoveRight s1
+            in
+            Expect.equal (Table.focusedCol s2) 2
+        , test "FocusCell sets specific row" <| \_ ->
+            let
+                ( state, _ ) = Table.update sampleConfig (Table.FocusCell 3 2) (Table.init sampleConfig)
+            in
+            Expect.equal (Table.focusedRow state) 3
+        , test "FocusCell sets specific col" <| \_ ->
+            let
+                ( state, _ ) = Table.update sampleConfig (Table.FocusCell 3 2) (Table.init sampleConfig)
+            in
+            Expect.equal (Table.focusedCol state) 2
+        , test "MoveFirstRow goes to row 0" <| \_ ->
+            let
+                ( s1, _ ) = Table.update sampleConfig (Table.FocusCell 3 1) (Table.init sampleConfig)
+                ( s2, _ ) = Table.update sampleConfig Table.MoveFirstRow s1
+            in
+            Expect.equal (Table.focusedRow s2) 0
+        , test "MoveLastRow goes to last row" <| \_ ->
+            let
+                ( state, _ ) = Table.update sampleConfig Table.MoveLastRow (Table.init sampleConfig)
+            in
+            Expect.equal (Table.focusedRow state) 4
+        ]
+
+
+queryTests : Test
+queryTests =
+    describe "queries"
+        [ test "sortColumn returns Nothing initially" <| \_ ->
+            Expect.equal (Table.sortColumn (Table.init sampleConfig)) Nothing
+        , test "sortColumn returns column after sort" <| \_ ->
+            let
+                ( state, _ ) = Table.update sampleConfig (Table.SortBy "age") (Table.init sampleConfig)
+            in
+            Expect.equal (Table.sortColumn state) (Just "age")
+        , test "sortDirection returns None initially" <| \_ ->
+            Expect.equal (Table.sortDirection (Table.init sampleConfig)) Table.None
+        , test "sortDirection returns Ascending after sort" <| \_ ->
+            let
+                ( state, _ ) = Table.update sampleConfig (Table.SortBy "age") (Table.init sampleConfig)
+            in
+            Expect.equal (Table.sortDirection state) Table.Ascending
+        ]
+
+
+viewTests : Test
+viewTests =
+    describe "view"
+        [ test "view renders" <| \_ ->
+            let
+                _ = Table.view sampleConfig sampleViewCfg (Table.init sampleConfig)
+            in
+            Expect.pass
+        , test "view renders with sort active" <| \_ ->
+            let
+                ( state, _ ) = Table.update sampleConfig (Table.SortBy "name") (Table.init sampleConfig)
+                _ = Table.view sampleConfig sampleViewCfg state
+            in
+            Expect.pass
+        ]
+
+
+sampleViewCfg : Table.ViewConfig String
+sampleViewCfg =
+    { toMsg = \_ -> "msg"
+    , table = \attrs children -> Html.div attrs children
+    , headerRow = \attrs children -> Html.div attrs children
+    , headerCell = \col sortState attrs -> Html.div attrs [ Html.text col.label ]
+    , body = \attrs children -> Html.div attrs children
+    , row = \index attrs children -> Html.div attrs children
+    , cell = \rowIdx colIdx attrs -> Html.div attrs []
+    }

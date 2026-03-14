@@ -1,0 +1,63 @@
+module Test.Label exposing (main)
+
+import Ui.Label as Label
+import Html
+import Html.Attributes as Attr
+import Test exposing (Test, describe, test)
+import Expect
+
+
+main : Test
+main =
+    describe "Ui.Label"
+        [ viewTests
+        , simpleTests
+        ]
+
+
+viewTests : Test
+viewTests =
+    describe "view"
+        [ test "renders with for attribute" <| \_ ->
+            let
+                _ = Label.view { for = "email-input" } [] [ Html.text "Email" ]
+            in
+            Expect.pass
+        , test "renders with children" <| \_ ->
+            let
+                _ = Label.view { for = "name-input" } []
+                        [ Html.span [] [ Html.text "Name" ]
+                        , Html.text " (required)"
+                        ]
+            in
+            Expect.pass
+        , test "renders with extra attrs" <| \_ ->
+            let
+                _ = Label.view { for = "phone-input" }
+                        [ Attr.class "form-label" ]
+                        [ Html.text "Phone" ]
+            in
+            Expect.pass
+        ]
+
+
+simpleTests : Test
+simpleTests =
+    describe "simple"
+        [ test "simple renders with text and for" <| \_ ->
+            let
+                _ = Label.simple "Email" "email-input" []
+            in
+            Expect.pass
+        , test "simple renders with different for target" <| \_ ->
+            let
+                _ = Label.simple "Password" "password-input" []
+            in
+            Expect.pass
+        , test "simple with html attributes" <| \_ ->
+            let
+                _ = Label.simple "Name" "name-input"
+                        [ Label.simpleHtmlAttributes [ Attr.class "form-label" ] ]
+            in
+            Expect.pass
+        ]

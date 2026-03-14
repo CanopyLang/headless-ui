@@ -1,0 +1,135 @@
+module Test.ScrollArea exposing (main)
+
+import Ui.ScrollArea as ScrollArea
+import Html
+import Test exposing (Test, describe, test)
+import Expect
+
+
+main : Test
+main =
+    describe "Ui.ScrollArea"
+        [ orientationTests
+        , visibilityTests
+        , simpleTests
+        ]
+
+
+sampleViewCfg : ScrollArea.ViewConfig msg
+sampleViewCfg =
+    { viewport = \attrs children -> Html.div attrs children
+    , scrollbar = \attrs -> Html.div attrs []
+    }
+
+
+sampleContent : List (Html.Html msg)
+sampleContent =
+    [ Html.p [] [ Html.text "Scrollable content" ] ]
+
+
+orientationTests : Test
+orientationTests =
+    describe "orientation"
+        [ test "vertical scroll area renders" <| \_ ->
+            let
+                config =
+                    { id = "test-scroll"
+                    , orientation = ScrollArea.Vertical
+                    , scrollbarVisibility = ScrollArea.Auto
+                    }
+
+                _ = ScrollArea.view config sampleViewCfg sampleContent
+            in
+            Expect.pass
+        , test "horizontal scroll area renders" <| \_ ->
+            let
+                config =
+                    { id = "test-scroll"
+                    , orientation = ScrollArea.Horizontal
+                    , scrollbarVisibility = ScrollArea.Auto
+                    }
+
+                _ = ScrollArea.view config sampleViewCfg sampleContent
+            in
+            Expect.pass
+        , test "both orientation renders" <| \_ ->
+            let
+                config =
+                    { id = "test-scroll"
+                    , orientation = ScrollArea.Both
+                    , scrollbarVisibility = ScrollArea.Auto
+                    }
+
+                _ = ScrollArea.view config sampleViewCfg sampleContent
+            in
+            Expect.pass
+        ]
+
+
+visibilityTests : Test
+visibilityTests =
+    describe "scrollbar visibility"
+        [ test "auto visibility renders" <| \_ ->
+            let
+                config =
+                    { id = "test-scroll"
+                    , orientation = ScrollArea.Vertical
+                    , scrollbarVisibility = ScrollArea.Auto
+                    }
+
+                _ = ScrollArea.view config sampleViewCfg sampleContent
+            in
+            Expect.pass
+        , test "always visibility renders" <| \_ ->
+            let
+                config =
+                    { id = "test-scroll"
+                    , orientation = ScrollArea.Vertical
+                    , scrollbarVisibility = ScrollArea.Always
+                    }
+
+                _ = ScrollArea.view config sampleViewCfg sampleContent
+            in
+            Expect.pass
+        , test "hover visibility renders" <| \_ ->
+            let
+                config =
+                    { id = "test-scroll"
+                    , orientation = ScrollArea.Vertical
+                    , scrollbarVisibility = ScrollArea.Hover
+                    }
+
+                _ = ScrollArea.view config sampleViewCfg sampleContent
+            in
+            Expect.pass
+        ]
+
+
+simpleTests : Test
+simpleTests =
+    describe "simple"
+        [ test "simple renders with defaults" <| \_ ->
+            let
+                _ = ScrollArea.simple "test-scroll"
+                        [ ScrollArea.simpleContent [ Html.text "Scrollable" ]
+                        ]
+            in
+            Expect.pass
+        , test "simple with orientation" <| \_ ->
+            let
+                _ = ScrollArea.simple "test-scroll"
+                        [ ScrollArea.simpleContent [ Html.text "Scrollable" ]
+                        , ScrollArea.simpleOrientation ScrollArea.Horizontal
+                        ]
+            in
+            Expect.pass
+        , test "simple with visibility" <| \_ ->
+            let
+                _ = ScrollArea.simple "test-scroll"
+                        [ ScrollArea.simpleContent [ Html.text "Scrollable" ]
+                        , ScrollArea.simpleOrientation ScrollArea.Vertical
+                        , ScrollArea.simpleScrollbarVisibility ScrollArea.Always
+                        ]
+            in
+            Expect.pass
+        ]

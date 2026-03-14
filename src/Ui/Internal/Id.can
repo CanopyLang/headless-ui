@@ -3,6 +3,8 @@ module Ui.Internal.Id exposing
     , trigger, content, title, description
     , listbox, option, panel, header
     , tabId, tabPanelId
+    , input, switch, radioOption, treeItem
+    , breadcrumbItem, sliderThumb, progressBar
     )
 
 {-| Generates stable, unique ARIA IDs from a user-provided base ID.
@@ -17,6 +19,10 @@ used across all headless UI components.
 @docs trigger, content, title, description
 @docs listbox, option, panel, header
 @docs tabId, tabPanelId
+
+# Extended Suffixes
+@docs input, switch, radioOption, treeItem
+@docs breadcrumbItem, sliderThumb, progressBar
 -}
 
 
@@ -84,3 +90,45 @@ tabId base tabKey =
 tabPanelId : String -> String -> String
 tabPanelId base tabKey =
     build base (tabKey ++ "-panel")
+
+
+{-| ID for an input element. -}
+input : String -> String
+input base =
+    build base "input"
+
+
+{-| ID for a switch element. -}
+switch : String -> String
+switch base =
+    build base "switch"
+
+
+{-| ID for a radio option at a given index. -}
+radioOption : String -> Int -> String
+radioOption base index =
+    build base ("radio-" ++ String.fromInt index)
+
+
+{-| ID for a tree item element. -}
+treeItem : String -> String -> String
+treeItem base itemId =
+    build base ("treeitem-" ++ itemId)
+
+
+{-| ID for a breadcrumb item at a given index. -}
+breadcrumbItem : String -> Int -> String
+breadcrumbItem base index =
+    build base ("breadcrumb-" ++ String.fromInt index)
+
+
+{-| ID for a slider thumb element. -}
+sliderThumb : String -> String
+sliderThumb base =
+    build base "thumb"
+
+
+{-| ID for a progress bar element. -}
+progressBar : String -> String
+progressBar base =
+    build base "progress"

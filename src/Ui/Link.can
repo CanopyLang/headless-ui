@@ -1,0 +1,146 @@
+module Ui.Link exposing
+    ( view, viewExternal
+    , SimpleAttribute
+    , simple
+    , simpleExternal, simpleHtmlAttributes
+    )
+
+{-| Accessible link components for internal and external navigation.
+
+Provides two variants: `view` for same-origin navigation and
+`viewExternal` for links that open in a new tab. External links
+automatically include `target="_blank"` and
+`rel="noopener noreferrer"` to prevent reverse-tabnapping attacks.
+
+Both variants apply `role="link"` explicitly, which is redundant on
+native `<a>` elements but ensures consistent semantics if the element
+is ever restyled or repurposed.
+
+# View
+@docs view, viewExternal
+-}
+
+import Html
+import Html.Attributes as Attr
+
+
+-- VIEW
+
+
+{-| Render an accessible internal link.
+
+  - `href` -- the URL the link points to
+
+The second argument is a list of additional HTML attributes. The third
+is the link content.
+
+    Ui.Link.view
+        { href = "/dashboard" }
+        []
+        [ Html.text "Go to dashboard" ]
+-}
+view : { href : String } -> List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg
+view config attrs children =
+    Html.a
+        ([ Attr.href config.href
+         , Attr.attribute "role" "link"
+         ]
+            ++ attrs
+        )
+        children
+
+
+{-| Render an accessible external link that opens in a new tab.
+
+Identical to `view` but adds `target="_blank"` and
+`rel="noopener noreferrer"` to mitigate security risks from the
+opened page having access to `window.opener`.
+
+    Ui.Link.viewExternal
+        { href = "https://example.com" }
+        []
+        [ Html.text "Visit Example" ]
+-}
+viewExternal : { href : String } -> List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg
+viewExternal config attrs children =
+    Html.a
+        ([ Attr.href config.href
+         , Attr.attribute "role" "link"
+         , Attr.target "_blank"
+         , Attr.attribute "rel" "noopener noreferrer"
+         ]
+            ++ attrs
+        )
+        children
+
+
+
+-- SIMPLE BUILDER API
+
+
+{-| Opaque attribute type for the builder-style `simple` API. -}
+type SimpleAttribute msg
+    = SimpleAttribute (LinkBuilder msg -> LinkBuilder msg)
+
+
+{-| Builder record holding all configuration for a simple link. -}
+type alias LinkBuilder msg =
+    { text : String
+    , href : String
+    , external : Bool
+    , htmlAttributes : List (Html.Attribute msg)
+    }
+
+
+defaultLinkBuilder : String -> String -> LinkBuilder msg
+defaultLinkBuilder text href =
+    { text = text
+    , href = href
+    , external = False
+    , htmlAttributes = []
+    }
+
+
+{-| Render a link using the builder API.
+
+The first argument is the link text. The second is the href URL.
+
+    Ui.Link.simple "Go to dashboard" "/dashboard" []
+
+    Ui.Link.simple "Visit Example" "https://example.com"
+        [ Ui.Link.simpleExternal ]
+-}
+simple : String -> String -> List (SimpleAttribute msg) -> Html.Html msg
+simple text href attrs =
+    let
+        builder =
+            List.foldl applySimpleAttr (defaultLinkBuilder text href) attrs
+
+        viewFn =
+            if builder.external then
+                viewExternal
+            else
+                view
+    in
+    viewFn
+        { href = builder.href }
+        builder.htmlAttributes
+        [ Html.text builder.text ]
+
+
+applySimpleAttr : SimpleAttribute msg -> LinkBuilder msg -> LinkBuilder msg
+applySimpleAttr (SimpleAttribute f) builder =
+    f builder
+
+
+{-| Mark the link as external, opening in a new tab with security
+attributes. -}
+simpleExternal : SimpleAttribute msg
+simpleExternal =
+    SimpleAttribute (\b -> { b | external = True })
+
+
+{-| Add raw HTML attributes in the simple API. -}
+simpleHtmlAttributes : List (Html.Attribute msg) -> SimpleAttribute msg
+simpleHtmlAttributes htmlAttrs =
+    SimpleAttribute (\b -> { b | htmlAttributes = b.htmlAttributes ++ htmlAttrs })

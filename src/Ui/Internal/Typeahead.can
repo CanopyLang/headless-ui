@@ -1,0 +1,61 @@
+module Ui.Internal.Typeahead exposing
+    ( TypeaheadState
+    , init
+    , handleChar
+    , findMatch
+    )
+
+{-| Typeahead search logic shared by Select, Combobox, and other
+components that support first-letter navigation through a list of
+labeled items.
+
+Accumulates typed characters into a query string and finds the first
+item whose label starts with the query (case-insensitive).
+
+# State
+@docs TypeaheadState
+
+# Lifecycle
+@docs init, handleChar
+
+# Search
+@docs findMatch
+-}
+
+
+{-| Accumulated typeahead query state. -}
+type alias TypeaheadState =
+    { query : String }
+
+
+{-| Initial empty typeahead state. -}
+init : TypeaheadState
+init =
+    { query = "" }
+
+
+{-| Append a character to the current typeahead query. -}
+handleChar : String -> TypeaheadState -> TypeaheadState
+handleChar char state =
+    { query = state.query ++ char }
+
+
+{-| Find the index of the first item whose label starts with the
+given query string (case-insensitive). Returns `Nothing` if no
+item matches. -}
+findMatch : String -> List { a | label : String } -> Maybe Int
+findMatch query items =
+    findMatchHelp (String.toLower query) items 0
+
+
+findMatchHelp : String -> List { a | label : String } -> Int -> Maybe Int
+findMatchHelp query items index =
+    case items of
+        [] ->
+            Nothing
+
+        item :: rest ->
+            if String.startsWith query (String.toLower item.label) then
+                Just index
+            else
+                findMatchHelp query rest (index + 1)

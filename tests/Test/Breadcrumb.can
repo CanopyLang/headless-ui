@@ -1,0 +1,118 @@
+module Test.Breadcrumb exposing (main)
+
+import Ui.Breadcrumb as Breadcrumb
+import Html
+import Test exposing (Test, describe, test)
+import Expect
+
+
+main : Test
+main =
+    describe "Ui.Breadcrumb"
+        [ viewTests
+        , simpleTests
+        ]
+
+
+sampleRenderItem : Breadcrumb.Item msg -> { isCurrent : Bool } -> List (Html.Attribute msg) -> Html.Html msg
+sampleRenderItem item status attrs =
+    case item.href of
+        Just url ->
+            Html.a attrs [ Html.text item.label ]
+
+        Nothing ->
+            Html.span attrs [ Html.text item.label ]
+
+
+sampleViewCfg : { id : String, items : List (Breadcrumb.Item msg), renderItem : Breadcrumb.Item msg -> { isCurrent : Bool } -> List (Html.Attribute msg) -> Html.Html msg, separator : Html.Html msg }
+sampleViewCfg =
+    { id = "test-breadcrumb"
+    , items =
+        [ { label = "Home", href = Just "/", isCurrent = False }
+        , { label = "Products", href = Just "/products", isCurrent = False }
+        , { label = "Widget", href = Nothing, isCurrent = True }
+        ]
+    , renderItem = sampleRenderItem
+    , separator = Html.span [] [ Html.text "/" ]
+    }
+
+
+viewTests : Test
+viewTests =
+    describe "view"
+        [ test "breadcrumb with items renders" <| \_ ->
+            let
+                _ = Breadcrumb.view sampleViewCfg
+            in
+            Expect.pass
+        , test "breadcrumb with single item renders" <| \_ ->
+            let
+                _ = Breadcrumb.view
+                        { sampleViewCfg
+                            | items = [ { label = "Home", href = Nothing, isCurrent = True } ]
+                        }
+            in
+            Expect.pass
+        , test "breadcrumb with no items renders" <| \_ ->
+            let
+                _ = Breadcrumb.view { sampleViewCfg | items = [] }
+            in
+            Expect.pass
+        , test "breadcrumb with all non-current items renders" <| \_ ->
+            let
+                _ = Breadcrumb.view
+                        { sampleViewCfg
+                            | items =
+                                [ { label = "Home", href = Just "/", isCurrent = False }
+                                , { label = "Products", href = Just "/products", isCurrent = False }
+                                ]
+                        }
+            in
+            Expect.pass
+        , test "breadcrumb with href items renders" <| \_ ->
+            let
+                _ = Breadcrumb.view
+                        { sampleViewCfg
+                            | items =
+                                [ { label = "Home", href = Just "/", isCurrent = False }
+                                , { label = "About", href = Just "/about", isCurrent = True }
+                                ]
+                        }
+            in
+            Expect.pass
+        ]
+
+
+simpleTests : Test
+simpleTests =
+    describe "simple"
+        [ test "simple with items renders" <| \_ ->
+            let
+                _ = Breadcrumb.simple "nav"
+                        [ Breadcrumb.simpleItem "Home" "/"
+                        , Breadcrumb.simpleItem "Products" "/products"
+                        , Breadcrumb.simpleCurrentItem "Widget"
+                        ]
+            in
+            Expect.pass
+        , test "simple with no items renders" <| \_ ->
+            let
+                _ = Breadcrumb.simple "nav" []
+            in
+            Expect.pass
+        , test "simple with single current item renders" <| \_ ->
+            let
+                _ = Breadcrumb.simple "nav"
+                        [ Breadcrumb.simpleCurrentItem "Home" ]
+            in
+            Expect.pass
+        , test "simple with custom separator renders" <| \_ ->
+            let
+                _ = Breadcrumb.simple "nav"
+                        [ Breadcrumb.simpleItem "Home" "/"
+                        , Breadcrumb.simpleCurrentItem "About"
+                        , Breadcrumb.simpleSeparator (Html.span [] [ Html.text ">" ])
+                        ]
+            in
+            Expect.pass
+        ]

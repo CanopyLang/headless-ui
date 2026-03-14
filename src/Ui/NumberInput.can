@@ -1,0 +1,465 @@
+module Ui.NumberInput exposing
+    ( State, Msg(..), OutMsg(..)
+    , Config, ViewConfig
+    , init, update, view
+    , value, setValue
+    , SimpleAttribute
+    , simple
+    , simpleMin, simpleMax, simpleStep, simpleLargeStep, simpleDisabled
+    , simpleOnMsg
+    , simpleRenderContainer, simpleRenderInput, simpleRenderIncrementButton, simpleRenderDecrementButton
+    , simpleHtmlAttributes
+    )
+
+{-| Accessible number input implementing the WAI-ARIA Spinbutton pattern.
+
+Provides keyboard interaction (Up/Down for step increment/decrement,
+PageUp/PageDown for large steps, Home/End for min/max), correct ARIA
+attributes (`role="spinbutton"`, `aria-valuemin`, `aria-valuemax`,
+`aria-valuenow`), and increment/decrement buttons.
+
+# State
+@docs State, Msg, OutMsg
+
+# Configuration
+@docs Config, ViewConfig
+
+# TEA
+@docs init, update, view
+
+# Queries and Manipulation
+@docs value, setValue
+-}
+
+import Html
+import Html.Attributes as Attr
+import Html.Events as Events
+import Json.Decode as Decode
+import Ui.Internal.Id as Id
+import Ui.Internal.Keys as Keys
+import Ui.Internal.KeyHandler as KeyHandler
+
+
+-- TYPES
+
+
+{-| Opaque component state. Store in your model. -}
+type State
+    = State StateRecord
+
+
+type alias StateRecord =
+    { value : Float
+    }
+
+
+{-| Internal messages. Delegate to `update`.
+
+- `Increment` / `Decrement` — change value by one step
+- `IncrementLarge` / `DecrementLarge` — change value by the large step
+- `SetValue Float` — set the value directly
+- `SetToMin` / `SetToMax` — jump to the minimum/maximum value
+-}
+type Msg
+    = Increment
+    | Decrement
+    | IncrementLarge
+    | DecrementLarge
+    | SetValue Float
+    | SetToMin
+    | SetToMax
+
+
+{-| Meaningful events communicated to the parent.
+
+- `Changed Float` — the value changed, carrying the new clamped value
+-}
+type OutMsg
+    = Changed Float
+
+
+{-| Component configuration. Provides bounds, step sizes, label, and
+disabled state. -}
+type alias Config =
+    { id : String
+    , min : Float
+    , max : Float
+    , step : Float
+    , largeStep : Float
+    , label : String
+    , disabled : Bool
+    }
+
+
+{-| Rendering configuration. The parent provides functions that produce
+the actual HTML, receiving ARIA attributes to spread onto elements.
+
+- `container` — wraps the entire spinbutton control
+- `input` — the value display, receiving the current value and ARIA attrs
+- `incrementButton` / `decrementButton` — step buttons with click handlers
+-}
+type alias ViewConfig msg =
+    { toMsg : Msg -> msg
+    , container : List (Html.Attribute msg) -> Html.Html msg
+    , input : { value : Float } -> List (Html.Attribute msg) -> Html.Html msg
+    , incrementButton : List (Html.Attribute msg) -> Html.Html msg
+    , decrementButton : List (Html.Attribute msg) -> Html.Html msg
+    }
+
+
+-- INIT
+
+
+{-| Initialize spinbutton state with the given value. -}
+init : { value : Float } -> State
+init opts =
+    State { value = opts.value }
+
+
+-- UPDATE
+
+
+{-| Process an internal message. Returns updated state and an optional
+OutMsg when the value changes. All values are clamped to [min, max]. -}
+update : Config -> Msg -> State -> ( State, Maybe OutMsg )
+update config msg (State state) =
+    case msg of
+        Increment ->
+            applyDelta config state config.step
+
+        Decrement ->
+            applyDelta config state (0 - config.step)
+
+        IncrementLarge ->
+            applyDelta config state config.largeStep
+
+        DecrementLarge ->
+            applyDelta config state (0 - config.largeStep)
+
+        SetValue newVal ->
+            let
+                clamped =
+                    clampValue config newVal
+            in
+            if clamped == state.value then
+                ( State state, Nothing )
+            else
+                ( State { state | value = clamped }, Just (Changed clamped) )
+
+        SetToMin ->
+            if config.min == state.value then
+                ( State state, Nothing )
+            else
+                ( State { state | value = config.min }, Just (Changed config.min) )
+
+        SetToMax ->
+            if config.max == state.value then
+                ( State state, Nothing )
+            else
+                ( State { state | value = config.max }, Just (Changed config.max) )
+
+
+applyDelta : Config -> StateRecord -> Float -> ( State, Maybe OutMsg )
+applyDelta config state delta =
+    let
+        newVal =
+            clampValue config (state.value + delta)
+    in
+    if newVal == state.value then
+        ( State state, Nothing )
+    else
+        ( State { state | value = newVal }, Just (Changed newVal) )
+
+
+clampValue : Config -> Float -> Float
+clampValue config val =
+    if val < config.min then
+        config.min
+    else if val > config.max then
+        config.max
+    else
+        val
+
+
+-- QUERIES
+
+
+{-| Get the current numeric value. -}
+value : State -> Float
+value (State state) =
+    state.value
+
+
+{-| Programmatically set the value. The value is not clamped; use
+`update` with `SetValue` for clamped updates through the Config bounds. -}
+setValue : Float -> State -> State
+setValue newVal (State state) =
+    State { state | value = newVal }
+
+
+-- VIEW
+
+
+{-| Render the spinbutton with correct ARIA attributes, keyboard
+handlers, and increment/decrement buttons. The view composes the
+container, input, and buttons provided by the ViewConfig. -}
+view : Config -> ViewConfig msg -> State -> Html.Html msg
+view config viewCfg (State state) =
+    let
+        inputAttrs =
+            [ Attr.attribute "role" "spinbutton"
+            , Attr.attribute "aria-valuemin" (String.fromFloat config.min)
+            , Attr.attribute "aria-valuemax" (String.fromFloat config.max)
+            , Attr.attribute "aria-valuenow" (String.fromFloat state.value)
+            , Attr.attribute "aria-label" config.label
+            , Attr.attribute "aria-disabled" (KeyHandler.boolStr config.disabled)
+            , Attr.id (Id.input config.id)
+            , Attr.tabindex 0
+            , if config.disabled then
+                Attr.class ""
+              else
+                KeyHandler.preventDefaultOnKeyDown viewCfg.toMsg
+                    [ ( Keys.arrowUp, Increment )
+                    , ( Keys.arrowDown, Decrement )
+                    , ( Keys.pageUp, IncrementLarge )
+                    , ( Keys.pageDown, DecrementLarge )
+                    , ( Keys.home, SetToMin )
+                    , ( Keys.end, SetToMax )
+                    ]
+            ]
+
+        incrementAttrs =
+            [ Attr.attribute "aria-label" "Increase"
+            , Attr.attribute "aria-disabled" (KeyHandler.boolStr config.disabled)
+            , Attr.tabindex -1
+            , if config.disabled then
+                Attr.class ""
+              else
+                Events.onClick (viewCfg.toMsg Increment)
+            ]
+
+        decrementAttrs =
+            [ Attr.attribute "aria-label" "Decrease"
+            , Attr.attribute "aria-disabled" (KeyHandler.boolStr config.disabled)
+            , Attr.tabindex -1
+            , if config.disabled then
+                Attr.class ""
+              else
+                Events.onClick (viewCfg.toMsg Decrement)
+            ]
+
+        containerAttrs =
+            [ Attr.id config.id
+            ]
+    in
+    Html.div containerAttrs
+        [ viewCfg.decrementButton decrementAttrs
+        , viewCfg.input { value = state.value } inputAttrs
+        , viewCfg.incrementButton incrementAttrs
+        ]
+
+
+-- BUILDER API
+
+
+{-| Opaque attribute for configuring the simple number input builder. -}
+type SimpleAttribute msg
+    = SimpleAttribute (NumberInputBuilder msg -> NumberInputBuilder msg)
+
+
+{-| Builder record holding all configuration for `simple`. -}
+type alias NumberInputBuilder msg =
+    { id : String
+    , label : String
+    , numMin : Float
+    , numMax : Float
+    , numStep : Float
+    , numLargeStep : Float
+    , disabled : Bool
+    , toMsg : Maybe (Msg -> msg)
+    , renderContainer : Maybe (List (Html.Attribute msg) -> Html.Html msg)
+    , renderInput : Maybe ({ value : Float } -> List (Html.Attribute msg) -> Html.Html msg)
+    , renderIncrementButton : Maybe (List (Html.Attribute msg) -> Html.Html msg)
+    , renderDecrementButton : Maybe (List (Html.Attribute msg) -> Html.Html msg)
+    , htmlAttributes : List (Html.Attribute msg)
+    }
+
+
+{-| Render a number input with sensible defaults. When `simpleOnMsg` is
+provided the full interactive `view` is used; otherwise a static HTML
+representation is rendered. -}
+simple : String -> String -> List (SimpleAttribute msg) -> State -> Html.Html msg
+simple id label attrs state =
+    let
+        defaultBuilder =
+            { id = id
+            , label = label
+            , numMin = 0
+            , numMax = 100
+            , numStep = 1
+            , numLargeStep = 10
+            , disabled = False
+            , toMsg = Nothing
+            , renderContainer = Nothing
+            , renderInput = Nothing
+            , renderIncrementButton = Nothing
+            , renderDecrementButton = Nothing
+            , htmlAttributes = []
+            }
+
+        builder =
+            List.foldl (\(SimpleAttribute fn) b -> fn b) defaultBuilder attrs
+
+        containerRenderer =
+            Maybe.withDefault
+                (\a -> Html.div a [])
+                builder.renderContainer
+
+        inputRenderer =
+            Maybe.withDefault
+                (\v a -> Html.span a [ Html.text (String.fromFloat v.value) ])
+                builder.renderInput
+
+        incrementRenderer =
+            Maybe.withDefault
+                (\a -> Html.button a [ Html.text "+" ])
+                builder.renderIncrementButton
+
+        decrementRenderer =
+            Maybe.withDefault
+                (\a -> Html.button a [ Html.text "-" ])
+                builder.renderDecrementButton
+    in
+    case builder.toMsg of
+        Just wrap ->
+            let
+                config =
+                    { id = builder.id
+                    , min = builder.numMin
+                    , max = builder.numMax
+                    , step = builder.numStep
+                    , largeStep = builder.numLargeStep
+                    , label = builder.label
+                    , disabled = builder.disabled
+                    }
+
+                viewCfg =
+                    { toMsg = wrap
+                    , container = containerRenderer
+                    , input = inputRenderer
+                    , incrementButton = incrementRenderer
+                    , decrementButton = decrementRenderer
+                    }
+            in
+            view config viewCfg state
+
+        Nothing ->
+            simpleStaticNumberInput builder inputRenderer incrementRenderer decrementRenderer state
+
+
+simpleStaticNumberInput :
+    NumberInputBuilder msg
+    -> ({ value : Float } -> List (Html.Attribute msg) -> Html.Html msg)
+    -> (List (Html.Attribute msg) -> Html.Html msg)
+    -> (List (Html.Attribute msg) -> Html.Html msg)
+    -> State
+    -> Html.Html msg
+simpleStaticNumberInput builder inputRenderer incrementRenderer decrementRenderer (State state) =
+    let
+        inputAttrs =
+            [ Attr.attribute "role" "spinbutton"
+            , Attr.attribute "aria-valuemin" (String.fromFloat builder.numMin)
+            , Attr.attribute "aria-valuemax" (String.fromFloat builder.numMax)
+            , Attr.attribute "aria-valuenow" (String.fromFloat state.value)
+            , Attr.attribute "aria-label" builder.label
+            , Attr.attribute "aria-disabled" (KeyHandler.boolStr builder.disabled)
+            , Attr.id (Id.input builder.id)
+            , Attr.tabindex 0
+            ]
+
+        incrementAttrs =
+            [ Attr.attribute "aria-label" "Increase"
+            , Attr.attribute "aria-disabled" (KeyHandler.boolStr builder.disabled)
+            , Attr.tabindex -1
+            ]
+
+        decrementAttrs =
+            [ Attr.attribute "aria-label" "Decrease"
+            , Attr.attribute "aria-disabled" (KeyHandler.boolStr builder.disabled)
+            , Attr.tabindex -1
+            ]
+
+        containerAttrs =
+            [ Attr.id builder.id ] ++ builder.htmlAttributes
+    in
+    Html.div containerAttrs
+        [ decrementRenderer decrementAttrs
+        , inputRenderer { value = state.value } inputAttrs
+        , incrementRenderer incrementAttrs
+        ]
+
+
+{-| Set the minimum value. -}
+simpleMin : Float -> SimpleAttribute msg
+simpleMin v =
+    SimpleAttribute (\b -> { b | numMin = v })
+
+
+{-| Set the maximum value. -}
+simpleMax : Float -> SimpleAttribute msg
+simpleMax v =
+    SimpleAttribute (\b -> { b | numMax = v })
+
+
+{-| Set the step size. -}
+simpleStep : Float -> SimpleAttribute msg
+simpleStep v =
+    SimpleAttribute (\b -> { b | numStep = v })
+
+
+{-| Set the large step size (used for PageUp/PageDown). -}
+simpleLargeStep : Float -> SimpleAttribute msg
+simpleLargeStep v =
+    SimpleAttribute (\b -> { b | numLargeStep = v })
+
+
+{-| Disable the number input. -}
+simpleDisabled : SimpleAttribute msg
+simpleDisabled =
+    SimpleAttribute (\b -> { b | disabled = True })
+
+
+{-| Provide a message wrapper to enable interactive behaviour. -}
+simpleOnMsg : (Msg -> msg) -> SimpleAttribute msg
+simpleOnMsg wrap =
+    SimpleAttribute (\b -> { b | toMsg = Just wrap })
+
+
+{-| Override the container renderer. -}
+simpleRenderContainer : (List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderContainer fn =
+    SimpleAttribute (\b -> { b | renderContainer = Just fn })
+
+
+{-| Override the input display renderer. -}
+simpleRenderInput : ({ value : Float } -> List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderInput fn =
+    SimpleAttribute (\b -> { b | renderInput = Just fn })
+
+
+{-| Override the increment button renderer. -}
+simpleRenderIncrementButton : (List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderIncrementButton fn =
+    SimpleAttribute (\b -> { b | renderIncrementButton = Just fn })
+
+
+{-| Override the decrement button renderer. -}
+simpleRenderDecrementButton : (List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderDecrementButton fn =
+    SimpleAttribute (\b -> { b | renderDecrementButton = Just fn })
+
+
+{-| Add extra HTML attributes to the root element. -}
+simpleHtmlAttributes : List (Html.Attribute msg) -> SimpleAttribute msg
+simpleHtmlAttributes a =
+    SimpleAttribute (\b -> { b | htmlAttributes = b.htmlAttributes ++ a })

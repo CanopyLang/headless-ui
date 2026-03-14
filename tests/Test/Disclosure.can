@@ -1,0 +1,187 @@
+module Test.Disclosure exposing (main)
+
+import Ui.Disclosure as Disclosure
+import Html
+import Test exposing (Test, describe, test)
+import Expect
+
+
+main : Test
+main =
+    describe "Ui.Disclosure"
+        [ initTests
+        , updateTests
+        , queryTests
+        , viewTests
+        , simpleTests
+        ]
+
+
+sampleConfig : Disclosure.Config
+sampleConfig =
+    { id = "test-disclosure"
+    }
+
+
+initTests : Test
+initTests =
+    describe "init"
+        [ test "init expanded False -> isExpanded False" <| \_ ->
+            Expect.equal (Disclosure.isExpanded (Disclosure.init { expanded = False })) False
+        , test "init expanded True -> isExpanded True" <| \_ ->
+            Expect.equal (Disclosure.isExpanded (Disclosure.init { expanded = True })) True
+        ]
+
+
+updateTests : Test
+updateTests =
+    describe "update"
+        [ test "ToggleDisclosure opens closed" <| \_ ->
+            let
+                state = Disclosure.init { expanded = False }
+                ( newState, _ ) = Disclosure.update Disclosure.ToggleDisclosure state
+            in
+            Expect.equal (Disclosure.isExpanded newState) True
+        , test "ToggleDisclosure closes open" <| \_ ->
+            let
+                state = Disclosure.init { expanded = True }
+                ( newState, _ ) = Disclosure.update Disclosure.ToggleDisclosure state
+            in
+            Expect.equal (Disclosure.isExpanded newState) False
+        , test "ToggleDisclosure produces Toggled True when opening" <| \_ ->
+            let
+                state = Disclosure.init { expanded = False }
+                ( _, outMsg ) = Disclosure.update Disclosure.ToggleDisclosure state
+            in
+            Expect.equal outMsg (Just (Disclosure.Toggled True))
+        , test "ToggleDisclosure produces Toggled False when closing" <| \_ ->
+            let
+                state = Disclosure.init { expanded = True }
+                ( _, outMsg ) = Disclosure.update Disclosure.ToggleDisclosure state
+            in
+            Expect.equal outMsg (Just (Disclosure.Toggled False))
+        , test "SetExpanded True opens" <| \_ ->
+            let
+                state = Disclosure.init { expanded = False }
+                ( newState, _ ) = Disclosure.update (Disclosure.SetExpanded True) state
+            in
+            Expect.equal (Disclosure.isExpanded newState) True
+        , test "SetExpanded False closes" <| \_ ->
+            let
+                state = Disclosure.init { expanded = True }
+                ( newState, _ ) = Disclosure.update (Disclosure.SetExpanded False) state
+            in
+            Expect.equal (Disclosure.isExpanded newState) False
+        , test "SetExpanded to same state produces Nothing" <| \_ ->
+            let
+                state = Disclosure.init { expanded = True }
+                ( _, outMsg ) = Disclosure.update (Disclosure.SetExpanded True) state
+            in
+            Expect.equal outMsg Nothing
+        , test "SetExpanded to different state produces outMsg" <| \_ ->
+            let
+                state = Disclosure.init { expanded = False }
+                ( _, outMsg ) = Disclosure.update (Disclosure.SetExpanded True) state
+            in
+            Expect.equal outMsg (Just (Disclosure.Toggled True))
+        ]
+
+
+queryTests : Test
+queryTests =
+    describe "queries"
+        [ test "expand function opens" <| \_ ->
+            let
+                state = Disclosure.init { expanded = False }
+            in
+            Expect.equal (Disclosure.isExpanded (Disclosure.expand state)) True
+        , test "collapse function closes" <| \_ ->
+            let
+                state = Disclosure.init { expanded = True }
+            in
+            Expect.equal (Disclosure.isExpanded (Disclosure.collapse state)) False
+        , test "toggle function toggles" <| \_ ->
+            let
+                state = Disclosure.init { expanded = False }
+            in
+            Expect.equal (Disclosure.isExpanded (Disclosure.toggle state)) True
+        , test "toggle twice returns to original" <| \_ ->
+            let
+                state = Disclosure.init { expanded = False }
+            in
+            Expect.equal (Disclosure.isExpanded (Disclosure.toggle (Disclosure.toggle state))) False
+        ]
+
+
+viewTests : Test
+viewTests =
+    describe "view"
+        [ test "view collapsed" <| \_ ->
+            let
+                _ = Disclosure.view sampleConfig sampleViewCfg (Disclosure.init { expanded = False })
+            in
+            Expect.pass
+        , test "view expanded" <| \_ ->
+            let
+                _ = Disclosure.view sampleConfig sampleViewCfg (Disclosure.init { expanded = True })
+            in
+            Expect.pass
+        ]
+
+
+sampleViewCfg : Disclosure.ViewConfig String
+sampleViewCfg =
+    { toMsg = \_ -> "msg"
+    , trigger = \state attrs -> Html.button attrs [ Html.text "Toggle" ]
+    , content = \attrs -> Html.div attrs [ Html.text "Content" ]
+    }
+
+
+simpleTests : Test
+simpleTests =
+    describe "simple"
+        [ test "simple renders static collapsed" <| \_ ->
+            let
+                state = Disclosure.init { expanded = False }
+                _ = Disclosure.simple "disc-1" [] state
+            in
+            Expect.pass
+        , test "simple renders static expanded" <| \_ ->
+            let
+                state = Disclosure.init { expanded = True }
+                _ = Disclosure.simple "disc-1" [] state
+            in
+            Expect.pass
+        , test "simple with onMsg renders" <| \_ ->
+            let
+                state = Disclosure.init { expanded = False }
+                _ = Disclosure.simple "disc-1"
+                        [ Disclosure.simpleOnMsg identity
+                        , Disclosure.simpleTriggerLabel "Show more"
+                        , Disclosure.simpleContent (Html.text "Details")
+                        ]
+                        state
+            in
+            Expect.pass
+        , test "simple with trigger label and content static" <| \_ ->
+            let
+                state = Disclosure.init { expanded = True }
+                _ = Disclosure.simple "disc-1"
+                        [ Disclosure.simpleTriggerLabel "FAQ"
+                        , Disclosure.simpleContent (Html.text "Answer here")
+                        ]
+                        state
+            in
+            Expect.pass
+        , test "simple with onMsg expanded" <| \_ ->
+            let
+                state = Disclosure.init { expanded = True }
+                _ = Disclosure.simple "disc-1"
+                        [ Disclosure.simpleOnMsg identity
+                        , Disclosure.simpleTriggerLabel "Hide"
+                        , Disclosure.simpleContent (Html.text "Visible content")
+                        ]
+                        state
+            in
+            Expect.pass
+        ]

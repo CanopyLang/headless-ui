@@ -1,0 +1,93 @@
+module Test.ListNav exposing (main)
+
+import Ui.Internal.ListNav as ListNav
+import Test exposing (Test, describe, test)
+import Expect
+
+
+main : Test
+main =
+    describe "Ui.Internal.ListNav"
+        [ findPrevTests
+        , findNextTests
+        , firstElementTests
+        , lastElementTests
+        , wrapIndexTests
+        , getAtTests
+        ]
+
+
+findPrevTests : Test
+findPrevTests =
+    describe "findPrev"
+        [ test "from second item returns first" <| \_ ->
+            Expect.equal (ListNav.findPrev "b" [ "a", "b", "c" ]) "a"
+        , test "from first item wraps to last" <| \_ ->
+            Expect.equal (ListNav.findPrev "a" [ "a", "b", "c" ]) "c"
+        , test "in empty list returns current" <| \_ ->
+            Expect.equal (ListNav.findPrev "x" []) "x"
+        , test "in single-item list returns that item" <| \_ ->
+            Expect.equal (ListNav.findPrev "a" [ "a" ]) "a"
+        ]
+
+
+findNextTests : Test
+findNextTests =
+    describe "findNext"
+        [ test "from first item returns second" <| \_ ->
+            Expect.equal (ListNav.findNext "a" [ "a", "b", "c" ]) "b"
+        , test "from last item wraps to first" <| \_ ->
+            Expect.equal (ListNav.findNext "c" [ "a", "b", "c" ]) "a"
+        , test "in empty list returns current" <| \_ ->
+            Expect.equal (ListNav.findNext "x" []) "x"
+        , test "in single-item list returns that item" <| \_ ->
+            Expect.equal (ListNav.findNext "a" [ "a" ]) "a"
+        ]
+
+
+firstElementTests : Test
+firstElementTests =
+    describe "firstElement"
+        [ test "of non-empty returns Just first" <| \_ ->
+            Expect.equal (ListNav.firstElement [ "a", "b", "c" ]) (Just "a")
+        , test "of empty returns Nothing" <| \_ ->
+            Expect.equal (ListNav.firstElement []) Nothing
+        ]
+
+
+lastElementTests : Test
+lastElementTests =
+    describe "lastElement"
+        [ test "of non-empty returns Just last" <| \_ ->
+            Expect.equal (ListNav.lastElement [ "a", "b", "c" ]) (Just "c")
+        , test "of empty returns Nothing" <| \_ ->
+            Expect.equal (ListNav.lastElement []) Nothing
+        ]
+
+
+wrapIndexTests : Test
+wrapIndexTests =
+    describe "wrapIndex"
+        [ test "forward within bounds" <| \_ ->
+            Expect.equal (ListNav.wrapIndex 0 1 3) 1
+        , test "wraps past end" <| \_ ->
+            Expect.equal (ListNav.wrapIndex 2 1 3) 0
+        , test "wraps before start" <| \_ ->
+            Expect.equal (ListNav.wrapIndex 0 -1 3) 2
+        , test "with count 0 returns 0" <| \_ ->
+            Expect.equal (ListNav.wrapIndex 0 1 0) 0
+        ]
+
+
+getAtTests : Test
+getAtTests =
+    describe "getAt"
+        [ test "0 returns first" <| \_ ->
+            Expect.equal (ListNav.getAt 0 [ "a", "b", "c" ]) (Just "a")
+        , test "1 returns second" <| \_ ->
+            Expect.equal (ListNav.getAt 1 [ "a", "b", "c" ]) (Just "b")
+        , test "out of range returns Nothing" <| \_ ->
+            Expect.equal (ListNav.getAt 5 [ "a", "b", "c" ]) Nothing
+        , test "from empty returns Nothing" <| \_ ->
+            Expect.equal (ListNav.getAt 0 []) Nothing
+        ]

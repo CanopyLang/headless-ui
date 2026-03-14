@@ -13,6 +13,7 @@ main =
         , updateMsgTests
         , placementTests
         , viewTests
+        , simpleTests
         ]
 
 
@@ -105,6 +106,42 @@ viewTests =
             let
                 shown = Tooltip.update Tooltip.Show (Tooltip.init sampleConfig)
                 _ = Tooltip.view sampleConfig sampleViewConfig shown
+            in
+            Expect.pass
+        ]
+
+
+simpleTests : Test
+simpleTests =
+    describe "simple"
+        [ test "simple renders static (no toMsg)" <| \_ ->
+            let
+                state = Tooltip.init sampleConfig
+                _ = Tooltip.simple "test-tooltip" "Tooltip text"
+                        [ Tooltip.simpleTrigger (Html.button [] [ Html.text "hover me" ])
+                        ]
+                        state
+            in
+            Expect.pass
+        , test "simple renders with onMsg" <| \_ ->
+            let
+                state = Tooltip.init sampleConfig
+                _ = Tooltip.simple "test-tooltip" "Tooltip text"
+                        [ Tooltip.simpleTrigger (Html.button [] [ Html.text "hover me" ])
+                        , Tooltip.simpleOnMsg identity
+                        ]
+                        state
+            in
+            Expect.pass
+        , test "simple with placement" <| \_ ->
+            let
+                state = Tooltip.init sampleConfig
+                _ = Tooltip.simple "test-tooltip" "Tooltip text"
+                        [ Tooltip.simpleTrigger (Html.button [] [ Html.text "hover me" ])
+                        , Tooltip.simplePlacement Tooltip.Bottom
+                        , Tooltip.simpleOnMsg identity
+                        ]
+                        state
             in
             Expect.pass
         ]

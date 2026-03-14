@@ -1,0 +1,94 @@
+module Test.Alert exposing (main)
+
+import Ui.Alert as Alert
+import Html
+import Test exposing (Test, describe, test)
+import Expect
+
+
+main : Test
+main =
+    describe "Ui.Alert"
+        [ viewTests
+        , simpleTests
+        ]
+
+
+viewTests : Test
+viewTests =
+    describe "view"
+        [ test "info alert renders" <| \_ ->
+            let
+                _ = Alert.view { severity = Alert.Info, title = Nothing } [] [ Html.text "Note" ]
+            in
+            Expect.pass
+        , test "warning alert renders" <| \_ ->
+            let
+                _ = Alert.view { severity = Alert.Warning, title = Nothing } [] [ Html.text "Caution" ]
+            in
+            Expect.pass
+        , test "error alert renders" <| \_ ->
+            let
+                _ = Alert.view { severity = Alert.Error, title = Nothing } [] [ Html.text "Failed" ]
+            in
+            Expect.pass
+        , test "success alert renders" <| \_ ->
+            let
+                _ = Alert.view { severity = Alert.Success, title = Nothing } [] [ Html.text "Done" ]
+            in
+            Expect.pass
+        , test "alert with title renders" <| \_ ->
+            let
+                _ = Alert.view { severity = Alert.Error, title = Just "Validation failed" } [] [ Html.text "Check fields" ]
+            in
+            Expect.pass
+        , test "alert without title renders" <| \_ ->
+            let
+                _ = Alert.view { severity = Alert.Info, title = Nothing } [] [ Html.text "FYI" ]
+            in
+            Expect.pass
+        ]
+
+
+simpleTests : Test
+simpleTests =
+    describe "simple"
+        [ test "simple renders with message" <| \_ ->
+            let
+                _ = Alert.simple "Something happened" []
+            in
+            Expect.pass
+        , test "simple with error severity" <| \_ ->
+            let
+                _ = Alert.simple "Failed" [ Alert.simpleError ]
+            in
+            Expect.pass
+        , test "simple with title" <| \_ ->
+            let
+                _ = Alert.simple "Details here" [ Alert.simpleTitle "Warning" ]
+            in
+            Expect.pass
+        , test "simple with info" <| \_ ->
+            let
+                _ = Alert.simple "FYI" [ Alert.simpleInfo ]
+            in
+            Expect.pass
+        , test "simple with success" <| \_ ->
+            let
+                _ = Alert.simple "Done!" [ Alert.simpleSuccess ]
+            in
+            Expect.pass
+        , test "simple with warning" <| \_ ->
+            let
+                _ = Alert.simple "Watch out" [ Alert.simpleWarning ]
+            in
+            Expect.pass
+        , test "simple with severity and title" <| \_ ->
+            let
+                _ = Alert.simple "Check fields"
+                        [ Alert.simpleError
+                        , Alert.simpleTitle "Validation failed"
+                        ]
+            in
+            Expect.pass
+        ]

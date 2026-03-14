@@ -1,0 +1,420 @@
+module Ui.Checkbox exposing
+    ( State, Msg(..), OutMsg(..)
+    , CheckState(..)
+    , Config, ViewConfig
+    , init, update, view
+    , checkState, setCheckState
+    , SimpleAttribute
+    , simple
+    , simpleDisabled, simpleOnMsg
+    , simpleRenderCheckbox, simpleRenderLabel
+    , simpleHtmlAttributes
+    )
+
+{-| Accessible checkbox implementing the WAI-ARIA Checkbox pattern.
+
+Supports three states: checked, unchecked, and indeterminate. Provides
+correct `role="checkbox"` and `aria-checked` values ("true", "false",
+or "mixed") with Space key toggling.
+
+# State
+@docs State, Msg, OutMsg
+
+# Check State
+@docs CheckState
+
+# Configuration
+@docs Config, ViewConfig
+
+# TEA
+@docs init, update, view
+
+# Queries and Manipulation
+@docs checkState, setCheckState
+-}
+
+import Html
+import Html.Attributes as Attr
+import Html.Events as Events
+import Json.Decode as Decode
+import Ui.Internal.Id as Id
+import Ui.Internal.Keys as Keys
+import Ui.Internal.KeyHandler as KeyHandler
+
+
+-- TYPES
+
+
+{-| Opaque component state. Store in your model. -}
+type State
+    = State StateRecord
+
+
+type alias StateRecord =
+    { checkState : CheckState
+    }
+
+
+{-| Tri-state value for the checkbox.
+
+- `Checked` — the checkbox is selected
+- `Unchecked` — the checkbox is deselected
+- `Indeterminate` — a mixed state, typically used for parent checkboxes
+  when only some children are checked
+-}
+type CheckState
+    = Checked
+    | Unchecked
+    | Indeterminate
+
+
+{-| Internal messages. Delegate to `update`.
+
+- `ToggleCheck` — cycles the check state (Checked to Unchecked,
+  Unchecked or Indeterminate to Checked)
+- `SetState CheckState` — sets the check state to a specific value
+-}
+type Msg
+    = ToggleCheck
+    | SetState CheckState
+
+
+{-| Meaningful events communicated to the parent when the checkbox changes.
+
+- `Changed CheckState` — carries the new check state
+-}
+type OutMsg
+    = Changed CheckState
+
+
+{-| Component configuration. Passed to `view` to provide identity and
+accessibility metadata. -}
+type alias Config =
+    { id : String
+    , label : String
+    , disabled : Bool
+    }
+
+
+{-| Rendering configuration. The parent provides functions that produce
+the actual HTML, receiving ARIA attributes to spread onto elements. -}
+type alias ViewConfig msg =
+    { toMsg : Msg -> msg
+    , checkbox : { checkState : CheckState } -> List (Html.Attribute msg) -> Html.Html msg
+    , label : List (Html.Attribute msg) -> Html.Html msg
+    }
+
+
+-- INIT
+
+
+{-| Initialize checkbox state with the given check state. -}
+init : { checkState : CheckState } -> State
+init opts =
+    State { checkState = opts.checkState }
+
+
+-- UPDATE
+
+
+{-| Process an internal message. Returns updated state and an optional
+OutMsg when the check state changes. -}
+update : Msg -> State -> ( State, Maybe OutMsg )
+update msg (State state) =
+    case msg of
+        ToggleCheck ->
+            let
+                newCheckState =
+                    toggleCheckState state.checkState
+            in
+            ( State { state | checkState = newCheckState }
+            , Just (Changed newCheckState)
+            )
+
+        SetState newState ->
+            if checkStatesEqual newState state.checkState then
+                ( State state, Nothing )
+            else
+                ( State { state | checkState = newState }
+                , Just (Changed newState)
+                )
+
+
+toggleCheckState : CheckState -> CheckState
+toggleCheckState cs =
+    case cs of
+        Checked ->
+            Unchecked
+
+        Unchecked ->
+            Checked
+
+        Indeterminate ->
+            Checked
+
+
+checkStatesEqual : CheckState -> CheckState -> Bool
+checkStatesEqual a b =
+    case ( a, b ) of
+        ( Checked, Checked ) ->
+            True
+
+        ( Unchecked, Unchecked ) ->
+            True
+
+        ( Indeterminate, Indeterminate ) ->
+            True
+
+        _ ->
+            False
+
+
+-- QUERIES
+
+
+{-| Get the current check state. -}
+checkState : State -> CheckState
+checkState (State state) =
+    state.checkState
+
+
+{-| Programmatically set the check state. -}
+setCheckState : CheckState -> State -> State
+setCheckState cs (State state) =
+    State { state | checkState = cs }
+
+
+-- HELPERS
+
+
+{-| Convert a CheckState to its ARIA `aria-checked` string value.
+Returns "true", "false", or "mixed" for the indeterminate state. -}
+checkStateStr : CheckState -> String
+checkStateStr cs =
+    case cs of
+        Checked ->
+            "true"
+
+        Unchecked ->
+            "false"
+
+        Indeterminate ->
+            "mixed"
+
+
+-- VIEW
+
+
+{-| Render the checkbox and label with correct ARIA attributes. The checkbox
+element receives `role="checkbox"`, `aria-checked` (with tri-state support),
+`aria-labelledby`, and a Space key handler for toggling. -}
+view : Config -> ViewConfig msg -> State -> Html.Html msg
+view config viewCfg (State state) =
+    let
+        labelId =
+            Id.build config.id "label"
+
+        checkboxId =
+            Id.build config.id "checkbox"
+
+        labelAttrs =
+            [ Attr.id labelId
+            ]
+
+        checkboxAttrs =
+            [ Attr.attribute "role" "checkbox"
+            , Attr.attribute "aria-checked" (checkStateStr state.checkState)
+            , Attr.attribute "aria-labelledby" labelId
+            , Attr.attribute "aria-disabled" (KeyHandler.boolStr config.disabled)
+            , Attr.id checkboxId
+            , Attr.tabindex 0
+            , if config.disabled then
+                Attr.class ""
+              else
+                Events.onClick (viewCfg.toMsg ToggleCheck)
+            , if config.disabled then
+                Attr.class ""
+              else
+                KeyHandler.preventDefaultOnKeyDown viewCfg.toMsg
+                    [ ( Keys.space, ToggleCheck )
+                    ]
+            ]
+    in
+    Html.div []
+        [ viewCfg.label labelAttrs
+        , viewCfg.checkbox { checkState = state.checkState } checkboxAttrs
+        ]
+
+
+
+-- SIMPLE BUILDER API
+
+
+{-| Opaque attribute type for the builder-style `simple` API. -}
+type SimpleAttribute msg
+    = SimpleAttribute (CheckboxBuilder msg -> CheckboxBuilder msg)
+
+
+{-| Builder record holding all configuration for a simple checkbox. -}
+type alias CheckboxBuilder msg =
+    { id : String
+    , label : String
+    , disabled : Bool
+    , toMsg : Maybe (Msg -> msg)
+    , renderCheckbox : Maybe ({ checkState : CheckState } -> List (Html.Attribute msg) -> Html.Html msg)
+    , renderLabel : Maybe (List (Html.Attribute msg) -> Html.Html msg)
+    , htmlAttributes : List (Html.Attribute msg)
+    }
+
+
+defaultCheckboxBuilder : String -> String -> CheckboxBuilder msg
+defaultCheckboxBuilder id label =
+    { id = id
+    , label = label
+    , disabled = False
+    , toMsg = Nothing
+    , renderCheckbox = Nothing
+    , renderLabel = Nothing
+    , htmlAttributes = []
+    }
+
+
+applySimpleAttr : SimpleAttribute msg -> CheckboxBuilder msg -> CheckboxBuilder msg
+applySimpleAttr (SimpleAttribute f) builder =
+    f builder
+
+
+checkStateText : CheckState -> String
+checkStateText cs =
+    case cs of
+        Checked ->
+            "[x]"
+
+        Unchecked ->
+            "[ ]"
+
+        Indeterminate ->
+            "[-]"
+
+
+{-| Render a checkbox using the builder API.
+
+The first argument is the component ID. The second is the label text.
+The third is a list of `SimpleAttribute` modifiers. The fourth is the
+component state.
+
+    Ui.Checkbox.simple "agree-terms" "I agree to the terms"
+        [ Ui.Checkbox.simpleOnMsg CheckboxMsg
+        ]
+        model.checkboxState
+-}
+simple : String -> String -> List (SimpleAttribute msg) -> State -> Html.Html msg
+simple id label attrs state =
+    let
+        builder =
+            List.foldl applySimpleAttr (defaultCheckboxBuilder id label) attrs
+    in
+    case builder.toMsg of
+        Nothing ->
+            simpleStaticView builder state
+
+        Just toMsg ->
+            let
+                config =
+                    { id = builder.id
+                    , label = builder.label
+                    , disabled = builder.disabled
+                    }
+
+                defaultCheckbox csState cbAttrs =
+                    Html.span (cbAttrs ++ builder.htmlAttributes)
+                        [ Html.text (checkStateText csState.checkState) ]
+
+                defaultLabel labelAttrs =
+                    Html.span labelAttrs [ Html.text builder.label ]
+
+                checkboxRenderer =
+                    Maybe.withDefault defaultCheckbox builder.renderCheckbox
+
+                labelRenderer =
+                    Maybe.withDefault defaultLabel builder.renderLabel
+
+                viewCfg =
+                    { toMsg = toMsg
+                    , checkbox = checkboxRenderer
+                    , label = labelRenderer
+                    }
+            in
+            view config viewCfg state
+
+
+simpleStaticView : CheckboxBuilder msg -> State -> Html.Html msg
+simpleStaticView builder (State state) =
+    let
+        labelId =
+            Id.build builder.id "label"
+
+        checkboxId =
+            Id.build builder.id "checkbox"
+
+        labelAttrs =
+            [ Attr.id labelId ]
+
+        checkboxAttrs =
+            [ Attr.attribute "role" "checkbox"
+            , Attr.attribute "aria-checked" (checkStateStr state.checkState)
+            , Attr.attribute "aria-labelledby" labelId
+            , Attr.attribute "aria-disabled" "true"
+            , Attr.id checkboxId
+            , Attr.tabindex 0
+            ]
+                ++ builder.htmlAttributes
+
+        defaultLabel labelA =
+            Html.span labelA [ Html.text builder.label ]
+
+        defaultCheckbox csState cbAttrs =
+            Html.span cbAttrs
+                [ Html.text (checkStateText csState.checkState) ]
+
+        labelRenderer =
+            Maybe.withDefault defaultLabel builder.renderLabel
+
+        checkboxRenderer =
+            Maybe.withDefault defaultCheckbox builder.renderCheckbox
+    in
+    Html.div []
+        [ labelRenderer labelAttrs
+        , checkboxRenderer { checkState = state.checkState } checkboxAttrs
+        ]
+
+
+{-| Mark the checkbox as disabled in the simple API. -}
+simpleDisabled : SimpleAttribute msg
+simpleDisabled =
+    SimpleAttribute (\b -> { b | disabled = True })
+
+
+{-| Set the message wrapper function in the simple API. This is required
+for the checkbox to be interactive. -}
+simpleOnMsg : (Msg -> msg) -> SimpleAttribute msg
+simpleOnMsg toMsg =
+    SimpleAttribute (\b -> { b | toMsg = Just toMsg })
+
+
+{-| Override the default checkbox renderer in the simple API. -}
+simpleRenderCheckbox : ({ checkState : CheckState } -> List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderCheckbox render =
+    SimpleAttribute (\b -> { b | renderCheckbox = Just render })
+
+
+{-| Override the default label renderer in the simple API. -}
+simpleRenderLabel : (List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderLabel render =
+    SimpleAttribute (\b -> { b | renderLabel = Just render })
+
+
+{-| Add raw HTML attributes in the simple API. -}
+simpleHtmlAttributes : List (Html.Attribute msg) -> SimpleAttribute msg
+simpleHtmlAttributes htmlAttrs =
+    SimpleAttribute (\b -> { b | htmlAttributes = b.htmlAttributes ++ htmlAttrs })

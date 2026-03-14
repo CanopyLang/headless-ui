@@ -15,6 +15,7 @@ main =
         , collapseModeTests
         , updateMsgTests
         , viewTests
+        , simpleTests
         ]
 
 
@@ -208,3 +209,42 @@ sampleViewCfg =
     , headerContent = \sectionId -> Html.text sectionId
     , panelContent = \sectionId -> Html.text ("Panel: " ++ sectionId)
     }
+
+
+simpleTests : Test
+simpleTests =
+    describe "simple"
+        [ test "simple renders static (no toMsg)" <| \_ ->
+            let
+                state = Accordion.init multiConfig
+                _ = Accordion.simple "test-acc"
+                        [ Accordion.section "sec1" "Section 1" (Html.text "Content 1")
+                        , Accordion.section "sec2" "Section 2" (Html.text "Content 2")
+                        ]
+                        state
+            in
+            Expect.pass
+        , test "simple renders with onMsg" <| \_ ->
+            let
+                state = Accordion.init multiConfig
+                _ = Accordion.simple "test-acc"
+                        [ Accordion.section "sec1" "Section 1" (Html.text "Content 1")
+                        , Accordion.simpleOnMsg identity
+                        ]
+                        state
+            in
+            Expect.pass
+        , test "simple with single mode and expanded" <| \_ ->
+            let
+                state = Accordion.init singleConfig
+                _ = Accordion.simple "test-acc"
+                        [ Accordion.section "sec1" "Section 1" (Html.text "Content 1")
+                        , Accordion.section "sec2" "Section 2" (Html.text "Content 2")
+                        , Accordion.simpleSingle
+                        , Accordion.simpleExpanded [ "sec1" ]
+                        , Accordion.simpleOnMsg identity
+                        ]
+                        state
+            in
+            Expect.pass
+        ]

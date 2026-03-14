@@ -13,6 +13,7 @@ main =
         , controlledModeTests
         , updateMsgTests
         , viewTests
+        , simpleTests
         ]
 
 
@@ -208,3 +209,45 @@ sampleViewCfg =
     , description = Nothing
     , closeButton = Nothing
     }
+
+
+simpleTests : Test
+simpleTests =
+    describe "simple"
+        [ test "simple renders static (no toMsg)" <| \_ ->
+            let
+                state = Dialog.init sampleConfig
+                _ = Dialog.simple "test-dialog"
+                        [ Dialog.simpleTitle "My Dialog"
+                        , Dialog.simpleContent (Html.text "Dialog body")
+                        ]
+                        state
+            in
+            Expect.pass
+        , test "simple renders with onMsg" <| \_ ->
+            let
+                state = Dialog.init sampleConfig
+                _ = Dialog.simple "test-dialog"
+                        [ Dialog.simpleTitle "My Dialog"
+                        , Dialog.simpleContent (Html.text "Dialog body")
+                        , Dialog.simpleOnMsg identity
+                        ]
+                        state
+            in
+            Expect.pass
+        , test "simple with attributes" <| \_ ->
+            let
+                state = Dialog.init sampleConfig
+                _ = Dialog.simple "test-dialog"
+                        [ Dialog.simpleTitle "My Dialog"
+                        , Dialog.simpleDescription "A description"
+                        , Dialog.simpleContent (Html.text "Dialog body")
+                        , Dialog.simpleModal
+                        , Dialog.simpleCloseOnOverlay
+                        , Dialog.simpleShowCloseButton
+                        , Dialog.simpleOnMsg identity
+                        ]
+                        state
+            in
+            Expect.pass
+        ]

@@ -1,0 +1,65 @@
+module Test.Typeahead exposing (main)
+
+import Ui.Internal.Typeahead as Typeahead
+import Test exposing (Test, describe, test)
+import Expect
+
+
+main : Test
+main =
+    describe "Ui.Internal.Typeahead"
+        [ initTests
+        , handleCharTests
+        , findMatchTests
+        ]
+
+
+initTests : Test
+initTests =
+    describe "init"
+        [ test "has empty query" <| \_ ->
+            Expect.equal Typeahead.init.query ""
+        ]
+
+
+handleCharTests : Test
+handleCharTests =
+    describe "handleChar"
+        [ test "appends character" <| \_ ->
+            Expect.equal
+                (Typeahead.handleChar "a" Typeahead.init).query
+                "a"
+        , test "appends multiple characters" <| \_ ->
+            let
+                state =
+                    Typeahead.init
+                        |> Typeahead.handleChar "a"
+                        |> Typeahead.handleChar "p"
+                        |> Typeahead.handleChar "p"
+            in
+            Expect.equal state.query "app"
+        ]
+
+
+fruits : List { label : String }
+fruits =
+    [ { label = "Apple" }
+    , { label = "Banana" }
+    , { label = "Cherry" }
+    ]
+
+
+findMatchTests : Test
+findMatchTests =
+    describe "findMatch"
+        [ test "finds first matching item" <| \_ ->
+            Expect.equal (Typeahead.findMatch "ban" fruits) (Just 1)
+        , test "returns Nothing for no match" <| \_ ->
+            Expect.equal (Typeahead.findMatch "xyz" fruits) Nothing
+        , test "is case insensitive" <| \_ ->
+            Expect.equal (Typeahead.findMatch "APPLE" fruits) (Just 0)
+        , test "with empty list returns Nothing" <| \_ ->
+            Expect.equal (Typeahead.findMatch "a" []) Nothing
+        , test "with empty query matches first item" <| \_ ->
+            Expect.equal (Typeahead.findMatch "" fruits) (Just 0)
+        ]

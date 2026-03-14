@@ -1,0 +1,202 @@
+module Test.Collapsible exposing (main)
+
+import Ui.Collapsible as Collapsible
+import Html
+import Test exposing (Test, describe, test)
+import Expect
+
+
+main : Test
+main =
+    describe "Ui.Collapsible"
+        [ initTests
+        , updateTests
+        , queryTests
+        , viewTests
+        , simpleTests
+        ]
+
+
+sampleConfig : Collapsible.Config
+sampleConfig =
+    { id = "test-collapsible"
+    , disabled = False
+    }
+
+
+initTests : Test
+initTests =
+    describe "init"
+        [ test "init open True -> isOpen True" <| \_ ->
+            Expect.equal (Collapsible.isOpen (Collapsible.init { open = True })) True
+        , test "init open False -> isOpen False" <| \_ ->
+            Expect.equal (Collapsible.isOpen (Collapsible.init { open = False })) False
+        ]
+
+
+updateTests : Test
+updateTests =
+    describe "update"
+        [ test "Toggle opens closed" <| \_ ->
+            let
+                state = Collapsible.init { open = False }
+                ( newState, _ ) = Collapsible.update Collapsible.Toggle state
+            in
+            Expect.equal (Collapsible.isOpen newState) True
+        , test "Toggle closes open" <| \_ ->
+            let
+                state = Collapsible.init { open = True }
+                ( newState, _ ) = Collapsible.update Collapsible.Toggle state
+            in
+            Expect.equal (Collapsible.isOpen newState) False
+        , test "Toggle produces Toggled True when opening" <| \_ ->
+            let
+                state = Collapsible.init { open = False }
+                ( _, outMsg ) = Collapsible.update Collapsible.Toggle state
+            in
+            Expect.equal outMsg (Just (Collapsible.Toggled True))
+        , test "Toggle produces Toggled False when closing" <| \_ ->
+            let
+                state = Collapsible.init { open = True }
+                ( _, outMsg ) = Collapsible.update Collapsible.Toggle state
+            in
+            Expect.equal outMsg (Just (Collapsible.Toggled False))
+        , test "SetOpen True opens" <| \_ ->
+            let
+                state = Collapsible.init { open = False }
+                ( newState, _ ) = Collapsible.update (Collapsible.SetOpen True) state
+            in
+            Expect.equal (Collapsible.isOpen newState) True
+        , test "SetOpen False closes" <| \_ ->
+            let
+                state = Collapsible.init { open = True }
+                ( newState, _ ) = Collapsible.update (Collapsible.SetOpen False) state
+            in
+            Expect.equal (Collapsible.isOpen newState) False
+        , test "SetOpen to same state produces Nothing" <| \_ ->
+            let
+                state = Collapsible.init { open = True }
+                ( _, outMsg ) = Collapsible.update (Collapsible.SetOpen True) state
+            in
+            Expect.equal outMsg Nothing
+        , test "SetOpen to different state produces outMsg" <| \_ ->
+            let
+                state = Collapsible.init { open = False }
+                ( _, outMsg ) = Collapsible.update (Collapsible.SetOpen True) state
+            in
+            Expect.equal outMsg (Just (Collapsible.Toggled True))
+        ]
+
+
+queryTests : Test
+queryTests =
+    describe "queries"
+        [ test "open function opens" <| \_ ->
+            let
+                state = Collapsible.init { open = False }
+            in
+            Expect.equal (Collapsible.isOpen (Collapsible.open state)) True
+        , test "close function closes" <| \_ ->
+            let
+                state = Collapsible.init { open = True }
+            in
+            Expect.equal (Collapsible.isOpen (Collapsible.close state)) False
+        , test "toggle function toggles" <| \_ ->
+            let
+                state = Collapsible.init { open = False }
+            in
+            Expect.equal (Collapsible.isOpen (Collapsible.toggle state)) True
+        , test "toggle twice returns to original" <| \_ ->
+            let
+                state = Collapsible.init { open = False }
+            in
+            Expect.equal (Collapsible.isOpen (Collapsible.toggle (Collapsible.toggle state))) False
+        ]
+
+
+viewTests : Test
+viewTests =
+    describe "view"
+        [ test "view closed renders" <| \_ ->
+            let
+                _ = Collapsible.view sampleConfig sampleViewCfg (Collapsible.init { open = False })
+            in
+            Expect.pass
+        , test "view open renders" <| \_ ->
+            let
+                _ = Collapsible.view sampleConfig sampleViewCfg (Collapsible.init { open = True })
+            in
+            Expect.pass
+        , test "view disabled renders" <| \_ ->
+            let
+                config = { sampleConfig | disabled = True }
+                _ = Collapsible.view config sampleViewCfg (Collapsible.init { open = False })
+            in
+            Expect.pass
+        ]
+
+
+sampleViewCfg : Collapsible.ViewConfig String
+sampleViewCfg =
+    { toMsg = \_ -> "msg"
+    , trigger = \state attrs -> Html.div attrs [ Html.text "Toggle" ]
+    , content = \attrs children -> Html.div attrs children
+    }
+
+
+simpleTests : Test
+simpleTests =
+    describe "simple"
+        [ test "simple renders static closed" <| \_ ->
+            let
+                state = Collapsible.init { open = False }
+                _ = Collapsible.simple "coll-1" [] state
+            in
+            Expect.pass
+        , test "simple renders static open" <| \_ ->
+            let
+                state = Collapsible.init { open = True }
+                _ = Collapsible.simple "coll-1" [] state
+            in
+            Expect.pass
+        , test "simple with onMsg renders" <| \_ ->
+            let
+                state = Collapsible.init { open = False }
+                _ = Collapsible.simple "coll-1"
+                        [ Collapsible.simpleOnMsg identity
+                        , Collapsible.simpleTriggerLabel "Show details"
+                        , Collapsible.simpleChildren [ Html.text "Details" ]
+                        ]
+                        state
+            in
+            Expect.pass
+        , test "simple with disabled and onMsg" <| \_ ->
+            let
+                state = Collapsible.init { open = False }
+                _ = Collapsible.simple "coll-1"
+                        [ Collapsible.simpleDisabled
+                        , Collapsible.simpleOnMsg identity
+                        , Collapsible.simpleTriggerLabel "Locked"
+                        ]
+                        state
+            in
+            Expect.pass
+        , test "simple with trigger label and children static" <| \_ ->
+            let
+                state = Collapsible.init { open = True }
+                _ = Collapsible.simple "coll-1"
+                        [ Collapsible.simpleTriggerLabel "Section"
+                        , Collapsible.simpleChildren [ Html.text "Content here" ]
+                        ]
+                        state
+            in
+            Expect.pass
+        , test "simple with disabled static" <| \_ ->
+            let
+                state = Collapsible.init { open = False }
+                _ = Collapsible.simple "coll-1"
+                        [ Collapsible.simpleDisabled ]
+                        state
+            in
+            Expect.pass
+        ]

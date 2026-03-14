@@ -1,0 +1,230 @@
+module Test.Carousel exposing (main)
+
+import Ui.Carousel as Carousel
+import Html
+import Test exposing (Test, describe, test)
+import Expect
+
+
+main : Test
+main =
+    describe "Ui.Carousel"
+        [ simpleTests
+        , initTests
+        , navigationTests
+        , autoPlayTests
+        , queryTests
+        , viewTests
+        ]
+
+
+simpleTests : Test
+simpleTests =
+    describe "simple"
+        [ test "simple static" <| \_ ->
+            let
+                state = Carousel.init sampleConfig
+                _ = Carousel.simple "test-carousel" [] state
+            in
+            Expect.pass
+        , test "simple interactive" <| \_ ->
+            let
+                state = Carousel.init sampleConfig
+                _ = Carousel.simple "test-carousel"
+                        [ Carousel.simpleOnMsg identity
+                        , Carousel.simpleSlide (Html.text "Slide 1")
+                        , Carousel.simpleSlide (Html.text "Slide 2")
+                        , Carousel.simpleLabel "Test carousel"
+                        ]
+                        state
+            in
+            Expect.pass
+        , test "simple with config attrs" <| \_ ->
+            let
+                state = Carousel.init sampleConfig
+                _ = Carousel.simple "test-carousel"
+                        [ Carousel.simpleOnMsg identity
+                        , Carousel.simpleSlide (Html.text "Slide 1")
+                        , Carousel.simpleLabel "Images"
+                        ]
+                        state
+            in
+            Expect.pass
+        ]
+
+
+sampleConfig : Carousel.Config
+sampleConfig =
+    { id = "test-carousel"
+    , slideCount = 5
+    , loop = True
+    , autoPlay = False
+    , label = "Image carousel"
+    }
+
+
+noLoopConfig : Carousel.Config
+noLoopConfig =
+    { sampleConfig | loop = False }
+
+
+initTests : Test
+initTests =
+    describe "init"
+        [ test "starts at slide 0" <| \_ ->
+            Expect.equal (Carousel.currentSlide (Carousel.init sampleConfig)) 0
+        , test "slideCount is correct" <| \_ ->
+            Expect.equal (Carousel.slideCount (Carousel.init sampleConfig)) 5
+        , test "not auto-playing" <| \_ ->
+            Expect.equal (Carousel.isAutoPlaying (Carousel.init sampleConfig)) False
+        , test "auto-playing when configured" <| \_ ->
+            let
+                config = { sampleConfig | autoPlay = True }
+            in
+            Expect.equal (Carousel.isAutoPlaying (Carousel.init config)) True
+        ]
+
+
+navigationTests : Test
+navigationTests =
+    describe "navigation"
+        [ test "NextSlide advances" <| \_ ->
+            let
+                ( state, _ ) = Carousel.update sampleConfig Carousel.NextSlide (Carousel.init sampleConfig)
+            in
+            Expect.equal (Carousel.currentSlide state) 1
+        , test "NextSlide wraps with loop" <| \_ ->
+            let
+                ( s1, _ ) = Carousel.update sampleConfig (Carousel.GoToSlide 4) (Carousel.init sampleConfig)
+                ( s2, _ ) = Carousel.update sampleConfig Carousel.NextSlide s1
+            in
+            Expect.equal (Carousel.currentSlide s2) 0
+        , test "NextSlide clamps without loop" <| \_ ->
+            let
+                ( s1, _ ) = Carousel.update noLoopConfig (Carousel.GoToSlide 4) (Carousel.init noLoopConfig)
+                ( s2, _ ) = Carousel.update noLoopConfig Carousel.NextSlide s1
+            in
+            Expect.equal (Carousel.currentSlide s2) 4
+        , test "NextSlide clamps without loop produces Nothing" <| \_ ->
+            let
+                ( s1, _ ) = Carousel.update noLoopConfig (Carousel.GoToSlide 4) (Carousel.init noLoopConfig)
+                ( _, outMsg ) = Carousel.update noLoopConfig Carousel.NextSlide s1
+            in
+            Expect.equal outMsg Nothing
+        , test "PrevSlide goes back" <| \_ ->
+            let
+                ( s1, _ ) = Carousel.update sampleConfig Carousel.NextSlide (Carousel.init sampleConfig)
+                ( s2, _ ) = Carousel.update sampleConfig Carousel.PrevSlide s1
+            in
+            Expect.equal (Carousel.currentSlide s2) 0
+        , test "PrevSlide wraps with loop" <| \_ ->
+            let
+                ( state, _ ) = Carousel.update sampleConfig Carousel.PrevSlide (Carousel.init sampleConfig)
+            in
+            Expect.equal (Carousel.currentSlide state) 4
+        , test "PrevSlide clamps without loop" <| \_ ->
+            let
+                ( state, _ ) = Carousel.update noLoopConfig Carousel.PrevSlide (Carousel.init noLoopConfig)
+            in
+            Expect.equal (Carousel.currentSlide state) 0
+        , test "PrevSlide clamps without loop produces Nothing" <| \_ ->
+            let
+                ( _, outMsg ) = Carousel.update noLoopConfig Carousel.PrevSlide (Carousel.init noLoopConfig)
+            in
+            Expect.equal outMsg Nothing
+        , test "GoToSlide sets specific slide" <| \_ ->
+            let
+                ( state, _ ) = Carousel.update sampleConfig (Carousel.GoToSlide 3) (Carousel.init sampleConfig)
+            in
+            Expect.equal (Carousel.currentSlide state) 3
+        , test "GoToSlide clamps to upper bound" <| \_ ->
+            let
+                ( state, _ ) = Carousel.update sampleConfig (Carousel.GoToSlide 99) (Carousel.init sampleConfig)
+            in
+            Expect.equal (Carousel.currentSlide state) 4
+        , test "GoToSlide clamps to lower bound" <| \_ ->
+            let
+                ( state, _ ) = Carousel.update noLoopConfig (Carousel.GoToSlide -5) (Carousel.init noLoopConfig)
+            in
+            Expect.equal (Carousel.currentSlide state) 0
+        , test "NextSlide produces SlideChanged" <| \_ ->
+            let
+                ( _, outMsg ) = Carousel.update sampleConfig Carousel.NextSlide (Carousel.init sampleConfig)
+            in
+            Expect.equal outMsg (Just (Carousel.SlideChanged 1))
+        ]
+
+
+autoPlayTests : Test
+autoPlayTests =
+    describe "auto play"
+        [ test "StartAutoPlay enables" <| \_ ->
+            let
+                ( state, _ ) = Carousel.update sampleConfig Carousel.StartAutoPlay (Carousel.init sampleConfig)
+            in
+            Expect.equal (Carousel.isAutoPlaying state) True
+        , test "StopAutoPlay disables" <| \_ ->
+            let
+                config = { sampleConfig | autoPlay = True }
+                ( state, _ ) = Carousel.update config Carousel.StopAutoPlay (Carousel.init config)
+            in
+            Expect.equal (Carousel.isAutoPlaying state) False
+        , test "ToggleAutoPlay toggles on" <| \_ ->
+            let
+                ( state, _ ) = Carousel.update sampleConfig Carousel.ToggleAutoPlay (Carousel.init sampleConfig)
+            in
+            Expect.equal (Carousel.isAutoPlaying state) True
+        , test "ToggleAutoPlay toggles off" <| \_ ->
+            let
+                config = { sampleConfig | autoPlay = True }
+                ( state, _ ) = Carousel.update config Carousel.ToggleAutoPlay (Carousel.init config)
+            in
+            Expect.equal (Carousel.isAutoPlaying state) False
+        ]
+
+
+queryTests : Test
+queryTests =
+    describe "queries"
+        [ test "currentSlide returns 0 initially" <| \_ ->
+            Expect.equal (Carousel.currentSlide (Carousel.init sampleConfig)) 0
+        , test "currentSlide after navigation" <| \_ ->
+            let
+                ( state, _ ) = Carousel.update sampleConfig (Carousel.GoToSlide 2) (Carousel.init sampleConfig)
+            in
+            Expect.equal (Carousel.currentSlide state) 2
+        , test "slideCount returns configured count" <| \_ ->
+            Expect.equal (Carousel.slideCount (Carousel.init sampleConfig)) 5
+        , test "isAutoPlaying returns configured value" <| \_ ->
+            Expect.equal (Carousel.isAutoPlaying (Carousel.init sampleConfig)) False
+        ]
+
+
+viewTests : Test
+viewTests =
+    describe "view"
+        [ test "view renders" <| \_ ->
+            let
+                _ = Carousel.view sampleConfig sampleViewCfg (Carousel.init sampleConfig)
+            in
+            Expect.pass
+        , test "view renders at non-zero slide" <| \_ ->
+            let
+                ( state, _ ) = Carousel.update sampleConfig (Carousel.GoToSlide 3) (Carousel.init sampleConfig)
+                _ = Carousel.view sampleConfig sampleViewCfg state
+            in
+            Expect.pass
+        ]
+
+
+sampleViewCfg : Carousel.ViewConfig String
+sampleViewCfg =
+    { toMsg = \_ -> "msg"
+    , container = \attrs children -> Html.div attrs children
+    , slideList = \attrs children -> Html.div attrs children
+    , slide = \index state attrs -> Html.div attrs [ Html.text (String.fromInt index) ]
+    , prevButton = \state attrs -> Html.button attrs [ Html.text "Prev" ]
+    , nextButton = \state attrs -> Html.button attrs [ Html.text "Next" ]
+    , indicators = \attrs children -> Html.div attrs children
+    , indicator = \index state attrs -> Html.button attrs [ Html.text (String.fromInt index) ]
+    }

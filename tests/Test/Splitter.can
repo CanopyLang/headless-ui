@@ -1,0 +1,198 @@
+module Test.Splitter exposing (main)
+
+import Ui.Splitter as Splitter
+import Html
+import Test exposing (Test, describe, test)
+import Expect
+
+
+main : Test
+main =
+    describe "Ui.Splitter"
+        [ simpleTests
+        , initTests
+        , updateTests
+        , clampTests
+        , collapseTests
+        , queryTests
+        , viewTests
+        ]
+
+
+simpleTests : Test
+simpleTests =
+    describe "simple"
+        [ test "simple static" <| \_ ->
+            let
+                state = Splitter.init sampleConfig
+                _ = Splitter.simple "test-splitter" [] state
+            in
+            Expect.pass
+        , test "simple interactive" <| \_ ->
+            let
+                state = Splitter.init sampleConfig
+                _ = Splitter.simple "test-splitter"
+                        [ Splitter.simpleOnMsg identity ]
+                        state
+            in
+            Expect.pass
+        ]
+
+
+sampleConfig : Splitter.Config
+sampleConfig =
+    { id = "test-splitter"
+    , orientation = Splitter.Horizontal
+    , min = 10
+    , max = 90
+    , step = 1
+    , largeStep = 10
+    , defaultPosition = 50
+    }
+
+
+initState : Splitter.State
+initState =
+    Splitter.init sampleConfig
+
+
+initTests : Test
+initTests =
+    describe "init"
+        [ test "init starts at default position" <| \_ ->
+            Expect.equal (Splitter.position initState) 50
+        , test "init not collapsed" <| \_ ->
+            Expect.equal (Splitter.isCollapsed initState) False
+        ]
+
+
+updateTests : Test
+updateTests =
+    describe "update"
+        [ test "SetPosition changes position" <| \_ ->
+            let
+                ( state, _ ) = Splitter.update sampleConfig (Splitter.SetPosition 30) initState
+            in
+            Expect.equal (Splitter.position state) 30
+        , test "SetPosition clamps to min" <| \_ ->
+            let
+                ( state, _ ) = Splitter.update sampleConfig (Splitter.SetPosition 5) initState
+            in
+            Expect.equal (Splitter.position state) 10
+        , test "SetPosition clamps to max" <| \_ ->
+            let
+                ( state, _ ) = Splitter.update sampleConfig (Splitter.SetPosition 95) initState
+            in
+            Expect.equal (Splitter.position state) 90
+        , test "SetPosition produces PositionChanged" <| \_ ->
+            let
+                ( _, outMsg ) = Splitter.update sampleConfig (Splitter.SetPosition 30) initState
+            in
+            Expect.equal outMsg (Just (Splitter.PositionChanged 30))
+        , test "Increment adds step" <| \_ ->
+            let
+                ( state, _ ) = Splitter.update sampleConfig Splitter.Increment initState
+            in
+            Expect.equal (Splitter.position state) 51
+        , test "Decrement subtracts step" <| \_ ->
+            let
+                ( state, _ ) = Splitter.update sampleConfig Splitter.Decrement initState
+            in
+            Expect.equal (Splitter.position state) 49
+        , test "IncrementLarge adds largeStep" <| \_ ->
+            let
+                ( state, _ ) = Splitter.update sampleConfig Splitter.IncrementLarge initState
+            in
+            Expect.equal (Splitter.position state) 60
+        , test "DecrementLarge subtracts largeStep" <| \_ ->
+            let
+                ( state, _ ) = Splitter.update sampleConfig Splitter.DecrementLarge initState
+            in
+            Expect.equal (Splitter.position state) 40
+        ]
+
+
+clampTests : Test
+clampTests =
+    describe "clamping"
+        [ test "Increment clamps at max" <| \_ ->
+            let
+                atMax = Splitter.setPosition 90 initState
+                ( state, _ ) = Splitter.update sampleConfig Splitter.Increment atMax
+            in
+            Expect.equal (Splitter.position state) 90
+        , test "Decrement clamps at min" <| \_ ->
+            let
+                atMin = Splitter.setPosition 10 initState
+                ( state, _ ) = Splitter.update sampleConfig Splitter.Decrement atMin
+            in
+            Expect.equal (Splitter.position state) 10
+        ]
+
+
+collapseTests : Test
+collapseTests =
+    describe "collapse"
+        [ test "CollapseToStart sets to min and marks collapsed" <| \_ ->
+            let
+                ( state, outMsg ) = Splitter.update sampleConfig Splitter.CollapseToStart initState
+            in
+            Expect.equal
+                ( Splitter.position state, Splitter.isCollapsed state, outMsg )
+                ( 10, True, Just Splitter.Collapsed )
+        , test "CollapseToEnd sets to max and marks collapsed" <| \_ ->
+            let
+                ( state, outMsg ) = Splitter.update sampleConfig Splitter.CollapseToEnd initState
+            in
+            Expect.equal
+                ( Splitter.position state, Splitter.isCollapsed state, outMsg )
+                ( 90, True, Just Splitter.Collapsed )
+        , test "Restore returns to default" <| \_ ->
+            let
+                ( collapsed, _ ) = Splitter.update sampleConfig Splitter.CollapseToStart initState
+                ( state, outMsg ) = Splitter.update sampleConfig Splitter.Restore collapsed
+            in
+            Expect.equal
+                ( Splitter.position state, Splitter.isCollapsed state, outMsg )
+                ( 50, False, Just Splitter.Restored )
+        ]
+
+
+queryTests : Test
+queryTests =
+    describe "queries"
+        [ test "position query works" <| \_ ->
+            Expect.equal (Splitter.position initState) 50
+        , test "setPosition function works" <| \_ ->
+            Expect.equal (Splitter.position (Splitter.setPosition 75 initState)) 75
+        , test "isCollapsed query works" <| \_ ->
+            Expect.equal (Splitter.isCollapsed initState) False
+        ]
+
+
+sampleViewCfg : Splitter.ViewConfig String
+sampleViewCfg =
+    { toMsg = \_ -> "msg"
+    , container = \attrs children -> Html.div attrs children
+    , primaryPane = \attrs -> Html.div attrs []
+    , secondaryPane = \attrs -> Html.div attrs []
+    , handle = \attrs -> Html.div attrs []
+    }
+
+
+viewTests : Test
+viewTests =
+    describe "view"
+        [ test "view renders" <| \_ ->
+            let
+                _ = Splitter.view sampleConfig sampleViewCfg initState
+            in
+            Expect.pass
+        , test "view with Vertical orientation" <| \_ ->
+            let
+                verticalConfig = { sampleConfig | orientation = Splitter.Vertical }
+                verticalState = Splitter.init verticalConfig
+                _ = Splitter.view verticalConfig sampleViewCfg verticalState
+            in
+            Expect.pass
+        ]

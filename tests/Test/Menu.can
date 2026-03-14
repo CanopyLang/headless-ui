@@ -14,6 +14,7 @@ main =
         , updateMsgTests
         , viewTests
         , viewOpenTests
+        , simpleTests
         ]
 
 
@@ -229,6 +230,49 @@ viewOpenTests =
                         ]
                     }
                 _ = Menu.view config sampleViewCfg (Menu.open (Menu.init config))
+            in
+            Expect.pass
+        ]
+
+
+simpleTests : Test
+simpleTests =
+    describe "simple"
+        [ test "simple renders static (no toMsg)" <| \_ ->
+            let
+                state = Menu.init sampleConfig
+                _ = Menu.simple "test-menu"
+                        [ Menu.simpleItem "cut" "Cut"
+                        , Menu.simpleItem "copy" "Copy"
+                        , Menu.simpleTriggerLabel "Actions"
+                        ]
+                        state
+            in
+            Expect.pass
+        , test "simple renders with onMsg" <| \_ ->
+            let
+                state = Menu.init sampleConfig
+                _ = Menu.simple "test-menu"
+                        [ Menu.simpleItem "cut" "Cut"
+                        , Menu.simpleItem "copy" "Copy"
+                        , Menu.simpleTriggerLabel "Actions"
+                        , Menu.simpleOnMsg identity
+                        ]
+                        state
+            in
+            Expect.pass
+        , test "simple with attributes" <| \_ ->
+            let
+                state = Menu.init sampleConfig
+                _ = Menu.simple "test-menu"
+                        [ Menu.simpleItem "cut" "Cut"
+                        , Menu.simpleItemDisabled "paste" "Paste"
+                        , Menu.simpleSeparator
+                        , Menu.simpleItem "delete" "Delete"
+                        , Menu.simpleTriggerLabel "Actions"
+                        , Menu.simpleOnMsg identity
+                        ]
+                        state
             in
             Expect.pass
         ]

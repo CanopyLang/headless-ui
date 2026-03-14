@@ -1,0 +1,81 @@
+module Test.Progress exposing (main)
+
+import Ui.Progress as Progress
+import Html
+import Test exposing (Test, describe, test)
+import Expect
+
+
+main : Test
+main =
+    describe "Ui.Progress"
+        [ simpleTests
+        , viewTests
+        ]
+
+
+simpleTests : Test
+simpleTests =
+    describe "simple"
+        [ test "simple renders" <| \_ ->
+            let
+                _ = Progress.simple "test-progress" "Loading" []
+            in
+            Expect.pass
+        , test "simple with attrs" <| \_ ->
+            let
+                _ = Progress.simple "test-progress" "Loading"
+                        [ Progress.simpleNow 42
+                        , Progress.simpleValueText "42%"
+                        ]
+            in
+            Expect.pass
+        ]
+
+
+sampleViewCfg : Progress.ViewConfig msg
+sampleViewCfg =
+    { id = "test-progress"
+    , min = 0
+    , max = 100
+    , now = Just 50
+    , valueText = Nothing
+    , label = "Loading"
+    , content = \attrs -> Html.div attrs []
+    }
+
+
+viewTests : Test
+viewTests =
+    describe "view"
+        [ test "determinate progress renders" <| \_ ->
+            let
+                _ = Progress.view { sampleViewCfg | now = Just 50 }
+            in
+            Expect.pass
+        , test "indeterminate progress renders" <| \_ ->
+            let
+                _ = Progress.view { sampleViewCfg | now = Nothing }
+            in
+            Expect.pass
+        , test "progress at 0 renders" <| \_ ->
+            let
+                _ = Progress.view { sampleViewCfg | now = Just 0 }
+            in
+            Expect.pass
+        , test "progress at 100 renders" <| \_ ->
+            let
+                _ = Progress.view { sampleViewCfg | now = Just 100 }
+            in
+            Expect.pass
+        , test "progress with valueText renders" <| \_ ->
+            let
+                _ = Progress.view { sampleViewCfg | valueText = Just "Step 2 of 5" }
+            in
+            Expect.pass
+        , test "progress without valueText renders" <| \_ ->
+            let
+                _ = Progress.view { sampleViewCfg | valueText = Nothing }
+            in
+            Expect.pass
+        ]

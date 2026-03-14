@@ -1,0 +1,245 @@
+module Test.ToggleGroup exposing (main)
+
+import Ui.ToggleGroup as ToggleGroup
+import Html
+import Test exposing (Test, describe, test)
+import Expect
+
+
+main : Test
+main =
+    describe "Ui.ToggleGroup"
+        [ initTests
+        , updateSingleTests
+        , updateMultipleTests
+        , navigationTests
+        , queryTests
+        , viewTests
+        , simpleTests
+        ]
+
+
+sampleItems : List ToggleGroup.Item
+sampleItems =
+    [ { id = "bold", label = "Bold", disabled = False }
+    , { id = "italic", label = "Italic", disabled = False }
+    , { id = "underline", label = "Underline", disabled = False }
+    ]
+
+
+sampleConfig : ToggleGroup.Config
+sampleConfig =
+    { id = "test-toggle-group"
+    , items = sampleItems
+    , mode = ToggleGroup.Single
+    , orientation = ToggleGroup.Horizontal
+    , disabled = False
+    }
+
+
+multipleConfig : ToggleGroup.Config
+multipleConfig =
+    { sampleConfig | mode = ToggleGroup.Multiple }
+
+
+initTests : Test
+initTests =
+    describe "init"
+        [ test "init with no pressed items" <| \_ ->
+            Expect.equal (ToggleGroup.pressedItems (ToggleGroup.init sampleConfig)) []
+        , test "init focusedIndex starts at 0" <| \_ ->
+            Expect.equal (ToggleGroup.focusedIndex (ToggleGroup.init sampleConfig)) 0
+        ]
+
+
+updateSingleTests : Test
+updateSingleTests =
+    describe "update Single mode"
+        [ test "ToggleItem selects only that item" <| \_ ->
+            let
+                state = ToggleGroup.init sampleConfig
+                ( newState, _ ) = ToggleGroup.update sampleConfig (ToggleGroup.ToggleItem "bold") state
+            in
+            Expect.equal (ToggleGroup.pressedItems newState) [ "bold" ]
+        , test "ToggleItem different item deselects previous" <| \_ ->
+            let
+                state = ToggleGroup.init sampleConfig
+                ( state1, _ ) = ToggleGroup.update sampleConfig (ToggleGroup.ToggleItem "bold") state
+                ( state2, _ ) = ToggleGroup.update sampleConfig (ToggleGroup.ToggleItem "italic") state1
+            in
+            Expect.equal (ToggleGroup.pressedItems state2) [ "italic" ]
+        , test "ToggleItem produces Changed outMsg" <| \_ ->
+            let
+                state = ToggleGroup.init sampleConfig
+                ( _, outMsg ) = ToggleGroup.update sampleConfig (ToggleGroup.ToggleItem "bold") state
+            in
+            Expect.equal outMsg (Just (ToggleGroup.Changed [ "bold" ]))
+        ]
+
+
+updateMultipleTests : Test
+updateMultipleTests =
+    describe "update Multiple mode"
+        [ test "ToggleItem toggles individual items on" <| \_ ->
+            let
+                state = ToggleGroup.init multipleConfig
+                ( newState, _ ) = ToggleGroup.update multipleConfig (ToggleGroup.ToggleItem "bold") state
+            in
+            Expect.equal (ToggleGroup.pressedItems newState) [ "bold" ]
+        , test "ToggleItem toggles individual items off" <| \_ ->
+            let
+                state = ToggleGroup.init multipleConfig
+                ( state1, _ ) = ToggleGroup.update multipleConfig (ToggleGroup.ToggleItem "bold") state
+                ( state2, _ ) = ToggleGroup.update multipleConfig (ToggleGroup.ToggleItem "bold") state1
+            in
+            Expect.equal (ToggleGroup.pressedItems state2) []
+        , test "multiple items can be pressed" <| \_ ->
+            let
+                state = ToggleGroup.init multipleConfig
+                ( state1, _ ) = ToggleGroup.update multipleConfig (ToggleGroup.ToggleItem "bold") state
+                ( state2, _ ) = ToggleGroup.update multipleConfig (ToggleGroup.ToggleItem "italic") state1
+            in
+            Expect.equal (ToggleGroup.pressedItems state2) [ "bold", "italic" ]
+        , test "ToggleItem produces Changed outMsg in Multiple mode" <| \_ ->
+            let
+                state = ToggleGroup.init multipleConfig
+                ( _, outMsg ) = ToggleGroup.update multipleConfig (ToggleGroup.ToggleItem "bold") state
+            in
+            Expect.equal outMsg (Just (ToggleGroup.Changed [ "bold" ]))
+        ]
+
+
+navigationTests : Test
+navigationTests =
+    describe "navigation"
+        [ test "MoveNext increments focusedIndex" <| \_ ->
+            let
+                state = ToggleGroup.init sampleConfig
+                ( newState, _ ) = ToggleGroup.update sampleConfig ToggleGroup.MoveNext state
+            in
+            Expect.equal (ToggleGroup.focusedIndex newState) 1
+        , test "MoveNext wraps from last to first" <| \_ ->
+            let
+                state = ToggleGroup.init sampleConfig
+                ( state1, _ ) = ToggleGroup.update sampleConfig ToggleGroup.MoveNext state
+                ( state2, _ ) = ToggleGroup.update sampleConfig ToggleGroup.MoveNext state1
+                ( state3, _ ) = ToggleGroup.update sampleConfig ToggleGroup.MoveNext state2
+            in
+            Expect.equal (ToggleGroup.focusedIndex state3) 0
+        , test "MovePrev decrements focusedIndex" <| \_ ->
+            let
+                state = ToggleGroup.init sampleConfig
+                ( state1, _ ) = ToggleGroup.update sampleConfig ToggleGroup.MoveNext state
+                ( state2, _ ) = ToggleGroup.update sampleConfig ToggleGroup.MovePrev state1
+            in
+            Expect.equal (ToggleGroup.focusedIndex state2) 0
+        , test "MovePrev wraps from first to last" <| \_ ->
+            let
+                state = ToggleGroup.init sampleConfig
+                ( newState, _ ) = ToggleGroup.update sampleConfig ToggleGroup.MovePrev state
+            in
+            Expect.equal (ToggleGroup.focusedIndex newState) 2
+        , test "MoveFirst goes to 0" <| \_ ->
+            let
+                state = ToggleGroup.init sampleConfig
+                ( state1, _ ) = ToggleGroup.update sampleConfig ToggleGroup.MoveNext state
+                ( state2, _ ) = ToggleGroup.update sampleConfig ToggleGroup.MoveNext state1
+                ( state3, _ ) = ToggleGroup.update sampleConfig ToggleGroup.MoveFirst state2
+            in
+            Expect.equal (ToggleGroup.focusedIndex state3) 0
+        , test "MoveLast goes to last" <| \_ ->
+            let
+                state = ToggleGroup.init sampleConfig
+                ( newState, _ ) = ToggleGroup.update sampleConfig ToggleGroup.MoveLast state
+            in
+            Expect.equal (ToggleGroup.focusedIndex newState) 2
+        , test "FocusItem produces no outMsg" <| \_ ->
+            let
+                ( _, outMsg ) = ToggleGroup.update sampleConfig (ToggleGroup.FocusItem 1) (ToggleGroup.init sampleConfig)
+            in
+            Expect.equal outMsg Nothing
+        ]
+
+
+queryTests : Test
+queryTests =
+    describe "queries"
+        [ test "pressedItems returns list" <| \_ ->
+            let
+                state = ToggleGroup.init multipleConfig
+                ( state1, _ ) = ToggleGroup.update multipleConfig (ToggleGroup.ToggleItem "bold") state
+                ( state2, _ ) = ToggleGroup.update multipleConfig (ToggleGroup.ToggleItem "underline") state1
+            in
+            Expect.equal (ToggleGroup.pressedItems state2) [ "bold", "underline" ]
+        , test "focusedIndex returns index" <| \_ ->
+            let
+                state = ToggleGroup.init sampleConfig
+                ( newState, _ ) = ToggleGroup.update sampleConfig ToggleGroup.MoveNext state
+            in
+            Expect.equal (ToggleGroup.focusedIndex newState) 1
+        ]
+
+
+sampleViewCfg : ToggleGroup.ViewConfig String
+sampleViewCfg =
+    { toMsg = \_ -> "msg"
+    , group = \attrs children -> Html.div attrs children
+    , item = \item state attrs -> Html.button attrs [ Html.text item.label ]
+    }
+
+
+viewTests : Test
+viewTests =
+    describe "view"
+        [ test "view renders" <| \_ ->
+            let
+                _ = ToggleGroup.view sampleConfig sampleViewCfg (ToggleGroup.init sampleConfig)
+            in
+            Expect.pass
+        , test "view with Vertical orientation" <| \_ ->
+            let
+                config = { sampleConfig | orientation = ToggleGroup.Vertical }
+                _ = ToggleGroup.view config sampleViewCfg (ToggleGroup.init config)
+            in
+            Expect.pass
+        ]
+
+
+simpleTests : Test
+simpleTests =
+    describe "simple"
+        [ test "simple renders static (no toMsg)" <| \_ ->
+            let
+                state = ToggleGroup.init sampleConfig
+                _ = ToggleGroup.simple "test-toggle-group"
+                        [ ToggleGroup.simpleItem "bold" "Bold"
+                        , ToggleGroup.simpleItem "italic" "Italic"
+                        ]
+                        state
+            in
+            Expect.pass
+        , test "simple renders with onMsg" <| \_ ->
+            let
+                state = ToggleGroup.init sampleConfig
+                _ = ToggleGroup.simple "test-toggle-group"
+                        [ ToggleGroup.simpleItem "bold" "Bold"
+                        , ToggleGroup.simpleItem "italic" "Italic"
+                        , ToggleGroup.simpleOnMsg identity
+                        ]
+                        state
+            in
+            Expect.pass
+        , test "simple with attributes" <| \_ ->
+            let
+                state = ToggleGroup.init sampleConfig
+                _ = ToggleGroup.simple "test-toggle-group"
+                        [ ToggleGroup.simpleItem "bold" "Bold"
+                        , ToggleGroup.simpleItemDisabled "italic" "Italic"
+                        , ToggleGroup.simpleMode ToggleGroup.Multiple
+                        , ToggleGroup.simpleOrientation ToggleGroup.Vertical
+                        , ToggleGroup.simpleOnMsg identity
+                        ]
+                        state
+            in
+            Expect.pass
+        ]

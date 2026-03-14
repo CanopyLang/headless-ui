@@ -1,0 +1,186 @@
+module Test.Checkbox exposing (main)
+
+import Ui.Checkbox as Checkbox
+import Html
+import Test exposing (Test, describe, test)
+import Expect
+
+
+main : Test
+main =
+    describe "Ui.Checkbox"
+        [ initTests
+        , updateTests
+        , queryTests
+        , viewTests
+        , simpleTests
+        ]
+
+
+sampleConfig : Checkbox.Config
+sampleConfig =
+    { id = "test-checkbox"
+    , label = "Check me"
+    , disabled = False
+    }
+
+
+initTests : Test
+initTests =
+    describe "init"
+        [ test "init Unchecked -> checkState Unchecked" <| \_ ->
+            Expect.equal (Checkbox.checkState (Checkbox.init { checkState = Checkbox.Unchecked })) Checkbox.Unchecked
+        , test "init Checked -> checkState Checked" <| \_ ->
+            Expect.equal (Checkbox.checkState (Checkbox.init { checkState = Checkbox.Checked })) Checkbox.Checked
+        , test "init Indeterminate -> checkState Indeterminate" <| \_ ->
+            Expect.equal (Checkbox.checkState (Checkbox.init { checkState = Checkbox.Indeterminate })) Checkbox.Indeterminate
+        ]
+
+
+updateTests : Test
+updateTests =
+    describe "update"
+        [ test "ToggleCheck from Unchecked -> Checked" <| \_ ->
+            let
+                state = Checkbox.init { checkState = Checkbox.Unchecked }
+                ( newState, _ ) = Checkbox.update Checkbox.ToggleCheck state
+            in
+            Expect.equal (Checkbox.checkState newState) Checkbox.Checked
+        , test "ToggleCheck from Checked -> Unchecked" <| \_ ->
+            let
+                state = Checkbox.init { checkState = Checkbox.Checked }
+                ( newState, _ ) = Checkbox.update Checkbox.ToggleCheck state
+            in
+            Expect.equal (Checkbox.checkState newState) Checkbox.Unchecked
+        , test "ToggleCheck from Indeterminate -> Checked" <| \_ ->
+            let
+                state = Checkbox.init { checkState = Checkbox.Indeterminate }
+                ( newState, _ ) = Checkbox.update Checkbox.ToggleCheck state
+            in
+            Expect.equal (Checkbox.checkState newState) Checkbox.Checked
+        , test "ToggleCheck produces Changed with new state" <| \_ ->
+            let
+                state = Checkbox.init { checkState = Checkbox.Unchecked }
+                ( _, outMsg ) = Checkbox.update Checkbox.ToggleCheck state
+            in
+            Expect.equal outMsg (Just (Checkbox.Changed Checkbox.Checked))
+        , test "SetState Checked sets to Checked" <| \_ ->
+            let
+                state = Checkbox.init { checkState = Checkbox.Unchecked }
+                ( newState, _ ) = Checkbox.update (Checkbox.SetState Checkbox.Checked) state
+            in
+            Expect.equal (Checkbox.checkState newState) Checkbox.Checked
+        , test "SetState Indeterminate sets to Indeterminate" <| \_ ->
+            let
+                state = Checkbox.init { checkState = Checkbox.Unchecked }
+                ( newState, _ ) = Checkbox.update (Checkbox.SetState Checkbox.Indeterminate) state
+            in
+            Expect.equal (Checkbox.checkState newState) Checkbox.Indeterminate
+        , test "SetState to same state produces Nothing" <| \_ ->
+            let
+                state = Checkbox.init { checkState = Checkbox.Checked }
+                ( _, outMsg ) = Checkbox.update (Checkbox.SetState Checkbox.Checked) state
+            in
+            Expect.equal outMsg Nothing
+        , test "SetState to different state produces Changed" <| \_ ->
+            let
+                state = Checkbox.init { checkState = Checkbox.Unchecked }
+                ( _, outMsg ) = Checkbox.update (Checkbox.SetState Checkbox.Checked) state
+            in
+            Expect.equal outMsg (Just (Checkbox.Changed Checkbox.Checked))
+        ]
+
+
+queryTests : Test
+queryTests =
+    describe "queries"
+        [ test "setCheckState function works" <| \_ ->
+            let
+                state = Checkbox.init { checkState = Checkbox.Unchecked }
+            in
+            Expect.equal (Checkbox.checkState (Checkbox.setCheckState Checkbox.Checked state)) Checkbox.Checked
+        , test "setCheckState to Indeterminate" <| \_ ->
+            let
+                state = Checkbox.init { checkState = Checkbox.Checked }
+            in
+            Expect.equal (Checkbox.checkState (Checkbox.setCheckState Checkbox.Indeterminate state)) Checkbox.Indeterminate
+        ]
+
+
+viewTests : Test
+viewTests =
+    describe "view"
+        [ test "view unchecked" <| \_ ->
+            let
+                _ = Checkbox.view sampleConfig sampleViewCfg (Checkbox.init { checkState = Checkbox.Unchecked })
+            in
+            Expect.pass
+        , test "view checked" <| \_ ->
+            let
+                _ = Checkbox.view sampleConfig sampleViewCfg (Checkbox.init { checkState = Checkbox.Checked })
+            in
+            Expect.pass
+        , test "view indeterminate" <| \_ ->
+            let
+                _ = Checkbox.view sampleConfig sampleViewCfg (Checkbox.init { checkState = Checkbox.Indeterminate })
+            in
+            Expect.pass
+        ]
+
+
+sampleViewCfg : Checkbox.ViewConfig String
+sampleViewCfg =
+    { toMsg = \_ -> "msg"
+    , checkbox = \state attrs -> Html.span attrs [ Html.text "checkbox" ]
+    , label = \attrs -> Html.label attrs [ Html.text "Check me" ]
+    }
+
+
+simpleTests : Test
+simpleTests =
+    describe "simple"
+        [ test "simple renders static unchecked" <| \_ ->
+            let
+                state = Checkbox.init { checkState = Checkbox.Unchecked }
+                _ = Checkbox.simple "cb-1" "Accept terms" [] state
+            in
+            Expect.pass
+        , test "simple renders static checked" <| \_ ->
+            let
+                state = Checkbox.init { checkState = Checkbox.Checked }
+                _ = Checkbox.simple "cb-1" "Accept terms" [] state
+            in
+            Expect.pass
+        , test "simple renders static indeterminate" <| \_ ->
+            let
+                state = Checkbox.init { checkState = Checkbox.Indeterminate }
+                _ = Checkbox.simple "cb-1" "Select all" [] state
+            in
+            Expect.pass
+        , test "simple with onMsg renders" <| \_ ->
+            let
+                state = Checkbox.init { checkState = Checkbox.Unchecked }
+                _ = Checkbox.simple "cb-1" "Accept terms"
+                        [ Checkbox.simpleOnMsg identity ]
+                        state
+            in
+            Expect.pass
+        , test "simple with disabled and onMsg" <| \_ ->
+            let
+                state = Checkbox.init { checkState = Checkbox.Checked }
+                _ = Checkbox.simple "cb-1" "Read-only"
+                        [ Checkbox.simpleDisabled
+                        , Checkbox.simpleOnMsg identity
+                        ]
+                        state
+            in
+            Expect.pass
+        , test "simple with disabled static" <| \_ ->
+            let
+                state = Checkbox.init { checkState = Checkbox.Unchecked }
+                _ = Checkbox.simple "cb-1" "Locked"
+                        [ Checkbox.simpleDisabled ]
+                        state
+            in
+            Expect.pass
+        ]

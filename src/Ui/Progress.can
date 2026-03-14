@@ -1,0 +1,186 @@
+module Ui.Progress exposing
+    ( view
+    , ViewConfig
+    , SimpleAttribute
+    , simple
+    , simpleNow, simpleMin, simpleMax, simpleValueText
+    , simpleHtmlAttributes
+    )
+
+{-| Stateless accessible progress bar implementing the WAI-ARIA
+progressbar pattern.
+
+Supports both determinate and indeterminate states. When `now` is
+`Nothing`, the progress bar renders as indeterminate (no `aria-valuenow`
+attribute). When `now` is `Just v`, the bar renders with the current
+value.
+
+The `content` function receives the computed ARIA attributes so the
+caller controls the visual presentation while this module guarantees
+correct accessibility semantics.
+
+# View
+@docs view, ViewConfig
+-}
+
+import Html
+import Html.Attributes as Attr
+
+
+-- TYPES
+
+
+{-| Configuration for rendering a progress bar.
+
+  - `id` -- unique identifier for the element
+  - `min` -- minimum value of the progress range
+  - `max` -- maximum value of the progress range
+  - `now` -- current value, or `Nothing` for indeterminate
+  - `valueText` -- optional human-readable text for the current value
+    (e.g., "Step 2 of 5")
+  - `label` -- accessible label describing what is progressing
+  - `content` -- render function that receives the resolved ARIA
+    attributes and produces the visual element
+-}
+type alias ViewConfig msg =
+    { id : String
+    , min : Float
+    , max : Float
+    , now : Maybe Float
+    , valueText : Maybe String
+    , label : String
+    , content : List (Html.Attribute msg) -> Html.Html msg
+    }
+
+
+-- VIEW
+
+
+{-| Render an accessible progress bar element.
+
+Builds the correct set of ARIA attributes based on the configuration
+and delegates visual rendering to the `content` function. Indeterminate
+progress bars omit `aria-valuenow` per the WAI-ARIA spec. -}
+view : ViewConfig msg -> Html.Html msg
+view config =
+    let
+        baseAttrs =
+            [ Attr.attribute "role" "progressbar"
+            , Attr.id config.id
+            , Attr.attribute "aria-valuemin" (String.fromFloat config.min)
+            , Attr.attribute "aria-valuemax" (String.fromFloat config.max)
+            , Attr.attribute "aria-label" config.label
+            ]
+
+        valueNowAttr =
+            case config.now of
+                Nothing ->
+                    []
+
+                Just v ->
+                    [ Attr.attribute "aria-valuenow" (String.fromFloat v) ]
+
+        valueTextAttr =
+            case config.valueText of
+                Nothing ->
+                    []
+
+                Just t ->
+                    [ Attr.attribute "aria-valuetext" t ]
+    in
+    config.content (baseAttrs ++ valueNowAttr ++ valueTextAttr)
+
+
+
+-- SIMPLE BUILDER API
+
+
+{-| Opaque attribute type for the builder-style `simple` API. -}
+type SimpleAttribute msg
+    = SimpleAttribute (ProgressBuilder msg -> ProgressBuilder msg)
+
+
+{-| Builder record holding all configuration for a simple progress bar. -}
+type alias ProgressBuilder msg =
+    { id : String
+    , label : String
+    , min : Float
+    , max : Float
+    , now : Maybe Float
+    , valueText : Maybe String
+    , htmlAttributes : List (Html.Attribute msg)
+    }
+
+
+defaultProgressBuilder : String -> String -> ProgressBuilder msg
+defaultProgressBuilder id label =
+    { id = id
+    , label = label
+    , min = 0
+    , max = 100
+    , now = Nothing
+    , valueText = Nothing
+    , htmlAttributes = []
+    }
+
+
+{-| Render a progress bar using the builder API.
+
+The first argument is the element ID. The second is the accessible label.
+The third is a list of `SimpleAttribute` modifiers.
+
+    Ui.Progress.simple "upload-progress" "Upload progress"
+        [ Ui.Progress.simpleNow 42
+        , Ui.Progress.simpleValueText "42%"
+        ]
+-}
+simple : String -> String -> List (SimpleAttribute msg) -> Html.Html msg
+simple id label attrs =
+    let
+        builder =
+            List.foldl applySimpleAttr (defaultProgressBuilder id label) attrs
+    in
+    view
+        { id = builder.id
+        , min = builder.min
+        , max = builder.max
+        , now = builder.now
+        , valueText = builder.valueText
+        , label = builder.label
+        , content = \ariaAttrs -> Html.div (ariaAttrs ++ builder.htmlAttributes) []
+        }
+
+
+applySimpleAttr : SimpleAttribute msg -> ProgressBuilder msg -> ProgressBuilder msg
+applySimpleAttr (SimpleAttribute f) builder =
+    f builder
+
+
+{-| Set the current value for a determinate progress bar. -}
+simpleNow : Float -> SimpleAttribute msg
+simpleNow v =
+    SimpleAttribute (\b -> { b | now = Just v })
+
+
+{-| Set the minimum value of the progress range. -}
+simpleMin : Float -> SimpleAttribute msg
+simpleMin v =
+    SimpleAttribute (\b -> { b | min = v })
+
+
+{-| Set the maximum value of the progress range. -}
+simpleMax : Float -> SimpleAttribute msg
+simpleMax v =
+    SimpleAttribute (\b -> { b | max = v })
+
+
+{-| Set a human-readable description of the current value. -}
+simpleValueText : String -> SimpleAttribute msg
+simpleValueText t =
+    SimpleAttribute (\b -> { b | valueText = Just t })
+
+
+{-| Add raw HTML attributes in the simple API. -}
+simpleHtmlAttributes : List (Html.Attribute msg) -> SimpleAttribute msg
+simpleHtmlAttributes htmlAttrs =
+    SimpleAttribute (\b -> { b | htmlAttributes = b.htmlAttributes ++ htmlAttrs })

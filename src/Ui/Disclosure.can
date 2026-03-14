@@ -1,0 +1,358 @@
+module Ui.Disclosure exposing
+    ( State, Msg(..), OutMsg(..)
+    , Config, ViewConfig
+    , init, update, view
+    , isExpanded, expand, collapse, toggle
+    , SimpleAttribute
+    , simple
+    , simpleTriggerLabel, simpleContent, simpleOnMsg
+    , simpleRenderTrigger, simpleRenderContent
+    , simpleHtmlAttributes
+    )
+
+{-| Accessible disclosure widget implementing the WAI-ARIA Disclosure pattern.
+
+A simple show/hide toggle with correct `aria-expanded` and `aria-controls`
+attributes. The trigger button controls the visibility of an associated
+content region. Keyboard activation via Enter and Space keys.
+
+# State
+@docs State, Msg, OutMsg
+
+# Configuration
+@docs Config, ViewConfig
+
+# TEA
+@docs init, update, view
+
+# Queries and Manipulation
+@docs isExpanded, expand, collapse, toggle
+-}
+
+import Html
+import Html.Attributes as Attr
+import Html.Events as Events
+import Json.Decode as Decode
+import Ui.Internal.Id as Id
+import Ui.Internal.Keys as Keys
+import Ui.Internal.KeyHandler as KeyHandler
+
+
+-- TYPES
+
+
+{-| Opaque component state. Store in your model. -}
+type State
+    = State StateRecord
+
+
+type alias StateRecord =
+    { expanded : Bool
+    }
+
+
+{-| Internal messages. Delegate to `update`.
+
+- `ToggleDisclosure` — flips the expanded state
+- `SetExpanded Bool` — sets the expanded state to a specific value
+-}
+type Msg
+    = ToggleDisclosure
+    | SetExpanded Bool
+
+
+{-| Meaningful events communicated to the parent when visibility changes.
+
+- `Toggled Bool` — carries the new expanded state
+-}
+type OutMsg
+    = Toggled Bool
+
+
+{-| Component configuration. Passed to `view` to provide identity. -}
+type alias Config =
+    { id : String
+    }
+
+
+{-| Rendering configuration. The parent provides functions that produce
+the actual HTML, receiving ARIA attributes to spread onto elements.
+
+- `trigger` receives the current expanded state and attributes including
+  `aria-expanded` and `aria-controls`
+- `content` receives attributes including the element `id` referenced
+  by `aria-controls`
+-}
+type alias ViewConfig msg =
+    { toMsg : Msg -> msg
+    , trigger : { isExpanded : Bool } -> List (Html.Attribute msg) -> Html.Html msg
+    , content : List (Html.Attribute msg) -> Html.Html msg
+    }
+
+
+-- INIT
+
+
+{-| Initialize disclosure state with the given expanded value. -}
+init : { expanded : Bool } -> State
+init opts =
+    State { expanded = opts.expanded }
+
+
+-- UPDATE
+
+
+{-| Process an internal message. Returns updated state and an optional
+OutMsg when the expanded state changes. -}
+update : Msg -> State -> ( State, Maybe OutMsg )
+update msg (State state) =
+    case msg of
+        ToggleDisclosure ->
+            let
+                newExpanded =
+                    not state.expanded
+            in
+            ( State { state | expanded = newExpanded }
+            , Just (Toggled newExpanded)
+            )
+
+        SetExpanded val ->
+            if val == state.expanded then
+                ( State state, Nothing )
+            else
+                ( State { state | expanded = val }
+                , Just (Toggled val)
+                )
+
+
+-- QUERIES
+
+
+{-| Query whether the disclosure content is currently visible. -}
+isExpanded : State -> Bool
+isExpanded (State state) =
+    state.expanded
+
+
+{-| Programmatically expand the disclosure content. -}
+expand : State -> State
+expand (State state) =
+    State { state | expanded = True }
+
+
+{-| Programmatically collapse the disclosure content. -}
+collapse : State -> State
+collapse (State state) =
+    State { state | expanded = False }
+
+
+{-| Flip the expanded state programmatically. -}
+toggle : State -> State
+toggle (State state) =
+    State { state | expanded = not state.expanded }
+
+
+-- VIEW
+
+
+{-| Render the disclosure trigger and content with correct ARIA attributes.
+The trigger receives `aria-expanded` and `aria-controls`. The content
+region is shown or hidden based on the expanded state. -}
+view : Config -> ViewConfig msg -> State -> Html.Html msg
+view config viewCfg (State state) =
+    let
+        contentId =
+            Id.content config.id
+
+        triggerId =
+            Id.trigger config.id
+
+        triggerAttrs =
+            [ Attr.id triggerId
+            , Attr.attribute "aria-expanded" (KeyHandler.boolStr state.expanded)
+            , Attr.attribute "aria-controls" contentId
+            , Events.onClick (viewCfg.toMsg ToggleDisclosure)
+            , KeyHandler.preventDefaultOnKeyDown viewCfg.toMsg
+                [ ( Keys.enter, ToggleDisclosure )
+                , ( Keys.space, ToggleDisclosure )
+                ]
+            ]
+
+        contentAttrs =
+            [ Attr.id contentId
+            , if state.expanded then
+                Attr.style "display" "block"
+              else
+                Attr.style "display" "none"
+            ]
+    in
+    Html.div []
+        [ viewCfg.trigger { isExpanded = state.expanded } triggerAttrs
+        , viewCfg.content contentAttrs
+        ]
+
+
+
+-- SIMPLE BUILDER API
+
+
+{-| Opaque attribute type for the builder-style `simple` API. -}
+type SimpleAttribute msg
+    = SimpleAttribute (DisclosureBuilder msg -> DisclosureBuilder msg)
+
+
+{-| Builder record holding all configuration for a simple disclosure. -}
+type alias DisclosureBuilder msg =
+    { id : String
+    , triggerLabel : String
+    , content : Html.Html msg
+    , toMsg : Maybe (Msg -> msg)
+    , renderTrigger : Maybe ({ isExpanded : Bool } -> List (Html.Attribute msg) -> Html.Html msg)
+    , renderContent : Maybe (List (Html.Attribute msg) -> Html.Html msg)
+    , htmlAttributes : List (Html.Attribute msg)
+    }
+
+
+defaultDisclosureBuilder : String -> DisclosureBuilder msg
+defaultDisclosureBuilder id =
+    { id = id
+    , triggerLabel = ""
+    , content = Html.text ""
+    , toMsg = Nothing
+    , renderTrigger = Nothing
+    , renderContent = Nothing
+    , htmlAttributes = []
+    }
+
+
+applySimpleAttr : SimpleAttribute msg -> DisclosureBuilder msg -> DisclosureBuilder msg
+applySimpleAttr (SimpleAttribute f) builder =
+    f builder
+
+
+{-| Render a disclosure using the builder API.
+
+The first argument is the component ID. The second is a list of
+`SimpleAttribute` modifiers. The third is the component state.
+
+    Ui.Disclosure.simple "faq-1"
+        [ Ui.Disclosure.simpleTriggerLabel "What is Canopy?"
+        , Ui.Disclosure.simpleContent (Html.text "A UI framework.")
+        , Ui.Disclosure.simpleOnMsg DisclosureMsg
+        ]
+        model.disclosureState
+-}
+simple : String -> List (SimpleAttribute msg) -> State -> Html.Html msg
+simple id attrs state =
+    let
+        builder =
+            List.foldl applySimpleAttr (defaultDisclosureBuilder id) attrs
+    in
+    case builder.toMsg of
+        Nothing ->
+            simpleStaticView builder state
+
+        Just toMsg ->
+            let
+                config =
+                    { id = builder.id
+                    }
+
+                defaultTrigger expandedState triggerAttrs =
+                    Html.button (triggerAttrs ++ builder.htmlAttributes) [ Html.text builder.triggerLabel ]
+
+                defaultContent contentAttrs =
+                    Html.div contentAttrs [ builder.content ]
+
+                triggerRenderer =
+                    Maybe.withDefault defaultTrigger builder.renderTrigger
+
+                contentRenderer =
+                    Maybe.withDefault defaultContent builder.renderContent
+
+                viewCfg =
+                    { toMsg = toMsg
+                    , trigger = triggerRenderer
+                    , content = contentRenderer
+                    }
+            in
+            view config viewCfg state
+
+
+simpleStaticView : DisclosureBuilder msg -> State -> Html.Html msg
+simpleStaticView builder (State state) =
+    let
+        contentId =
+            Id.content builder.id
+
+        triggerId =
+            Id.trigger builder.id
+
+        triggerAttrs =
+            [ Attr.id triggerId
+            , Attr.attribute "aria-expanded" (KeyHandler.boolStr state.expanded)
+            , Attr.attribute "aria-controls" contentId
+            ]
+                ++ builder.htmlAttributes
+
+        contentAttrs =
+            [ Attr.id contentId
+            , if state.expanded then
+                Attr.style "display" "block"
+              else
+                Attr.style "display" "none"
+            ]
+
+        defaultTrigger expandedState tAttrs =
+            Html.button tAttrs [ Html.text builder.triggerLabel ]
+
+        defaultContent cAttrs =
+            Html.div cAttrs [ builder.content ]
+
+        triggerRenderer =
+            Maybe.withDefault defaultTrigger builder.renderTrigger
+
+        contentRenderer =
+            Maybe.withDefault defaultContent builder.renderContent
+    in
+    Html.div []
+        [ triggerRenderer { isExpanded = state.expanded } triggerAttrs
+        , contentRenderer contentAttrs
+        ]
+
+
+{-| Set the trigger button label text in the simple API. -}
+simpleTriggerLabel : String -> SimpleAttribute msg
+simpleTriggerLabel label =
+    SimpleAttribute (\b -> { b | triggerLabel = label })
+
+
+{-| Set the disclosure content in the simple API. -}
+simpleContent : Html.Html msg -> SimpleAttribute msg
+simpleContent content =
+    SimpleAttribute (\b -> { b | content = content })
+
+
+{-| Set the message wrapper function in the simple API. This is required
+for the disclosure to be interactive. -}
+simpleOnMsg : (Msg -> msg) -> SimpleAttribute msg
+simpleOnMsg toMsg =
+    SimpleAttribute (\b -> { b | toMsg = Just toMsg })
+
+
+{-| Override the default trigger renderer in the simple API. -}
+simpleRenderTrigger : ({ isExpanded : Bool } -> List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderTrigger render =
+    SimpleAttribute (\b -> { b | renderTrigger = Just render })
+
+
+{-| Override the default content renderer in the simple API. -}
+simpleRenderContent : (List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderContent render =
+    SimpleAttribute (\b -> { b | renderContent = Just render })
+
+
+{-| Add raw HTML attributes in the simple API. -}
+simpleHtmlAttributes : List (Html.Attribute msg) -> SimpleAttribute msg
+simpleHtmlAttributes htmlAttrs =
+    SimpleAttribute (\b -> { b | htmlAttributes = b.htmlAttributes ++ htmlAttrs })

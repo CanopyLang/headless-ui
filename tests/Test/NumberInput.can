@@ -1,0 +1,164 @@
+module Test.NumberInput exposing (main)
+
+import Ui.NumberInput as NumberInput
+import Html
+import Test exposing (Test, describe, test)
+import Expect
+
+
+main : Test
+main =
+    describe "Ui.NumberInput"
+        [ initTests
+        , updateTests
+        , functionTests
+        , viewTests
+        , simpleTests
+        ]
+
+
+sampleConfig : NumberInput.Config
+sampleConfig =
+    { id = "test-number"
+    , min = 0
+    , max = 100
+    , step = 1
+    , largeStep = 10
+    , label = "Amount"
+    , disabled = False
+    }
+
+
+initTests : Test
+initTests =
+    describe "init"
+        [ test "init value 50 gives value 50" <| \_ ->
+            Expect.equal (NumberInput.value (NumberInput.init { value = 50 })) 50
+        ]
+
+
+updateTests : Test
+updateTests =
+    describe "update"
+        [ test "Increment adds step" <| \_ ->
+            let
+                ( state, _ ) = NumberInput.update sampleConfig NumberInput.Increment (NumberInput.init { value = 50 })
+            in
+            Expect.equal (NumberInput.value state) 51
+        , test "Decrement subtracts step" <| \_ ->
+            let
+                ( state, _ ) = NumberInput.update sampleConfig NumberInput.Decrement (NumberInput.init { value = 50 })
+            in
+            Expect.equal (NumberInput.value state) 49
+        , test "IncrementLarge adds largeStep" <| \_ ->
+            let
+                ( state, _ ) = NumberInput.update sampleConfig NumberInput.IncrementLarge (NumberInput.init { value = 50 })
+            in
+            Expect.equal (NumberInput.value state) 60
+        , test "DecrementLarge subtracts largeStep" <| \_ ->
+            let
+                ( state, _ ) = NumberInput.update sampleConfig NumberInput.DecrementLarge (NumberInput.init { value = 50 })
+            in
+            Expect.equal (NumberInput.value state) 40
+        , test "Increment at max clamps to max" <| \_ ->
+            let
+                ( state, _ ) = NumberInput.update sampleConfig NumberInput.Increment (NumberInput.init { value = 100 })
+            in
+            Expect.equal (NumberInput.value state) 100
+        , test "Decrement at min clamps to min" <| \_ ->
+            let
+                ( state, _ ) = NumberInput.update sampleConfig NumberInput.Decrement (NumberInput.init { value = 0 })
+            in
+            Expect.equal (NumberInput.value state) 0
+        , test "SetToMin sets to min" <| \_ ->
+            let
+                ( state, _ ) = NumberInput.update sampleConfig NumberInput.SetToMin (NumberInput.init { value = 50 })
+            in
+            Expect.equal (NumberInput.value state) 0
+        , test "SetToMax sets to max" <| \_ ->
+            let
+                ( state, _ ) = NumberInput.update sampleConfig NumberInput.SetToMax (NumberInput.init { value = 50 })
+            in
+            Expect.equal (NumberInput.value state) 100
+        , test "SetValue sets specific value" <| \_ ->
+            let
+                ( state, _ ) = NumberInput.update sampleConfig (NumberInput.SetValue 75) (NumberInput.init { value = 50 })
+            in
+            Expect.equal (NumberInput.value state) 75
+        , test "SetValue clamps to range" <| \_ ->
+            let
+                ( state, _ ) = NumberInput.update sampleConfig (NumberInput.SetValue 200) (NumberInput.init { value = 50 })
+            in
+            Expect.equal (NumberInput.value state) 100
+        , test "Increment produces Changed" <| \_ ->
+            let
+                ( _, outMsg ) = NumberInput.update sampleConfig NumberInput.Increment (NumberInput.init { value = 50 })
+            in
+            Expect.equal outMsg (Just (NumberInput.Changed 51))
+        ]
+
+
+functionTests : Test
+functionTests =
+    describe "setValue"
+        [ test "setValue function works" <| \_ ->
+            let
+                state = NumberInput.setValue 42 (NumberInput.init { value = 0 })
+            in
+            Expect.equal (NumberInput.value state) 42
+        ]
+
+
+viewTests : Test
+viewTests =
+    describe "view"
+        [ test "number input renders" <| \_ ->
+            let
+                _ = NumberInput.view sampleConfig sampleViewCfg (NumberInput.init { value = 50 })
+            in
+            Expect.pass
+        ]
+
+
+sampleViewCfg : NumberInput.ViewConfig String
+sampleViewCfg =
+    { toMsg = \_ -> "msg"
+    , container = \attrs -> Html.div attrs []
+    , input = \state attrs -> Html.input attrs []
+    , incrementButton = \attrs -> Html.button attrs [ Html.text "+" ]
+    , decrementButton = \attrs -> Html.button attrs [ Html.text "-" ]
+    }
+
+
+simpleTests : Test
+simpleTests =
+    describe "simple"
+        [ test "simple renders static (no toMsg)" <| \_ ->
+            let
+                state = NumberInput.init { value = 50 }
+                _ = NumberInput.simple "test-number" "Amount" [] state
+            in
+            Expect.pass
+        , test "simple renders with onMsg" <| \_ ->
+            let
+                state = NumberInput.init { value = 50 }
+                _ = NumberInput.simple "test-number" "Amount"
+                        [ NumberInput.simpleOnMsg identity
+                        ]
+                        state
+            in
+            Expect.pass
+        , test "simple with attributes" <| \_ ->
+            let
+                state = NumberInput.init { value = 50 }
+                _ = NumberInput.simple "test-number" "Amount"
+                        [ NumberInput.simpleMin 0
+                        , NumberInput.simpleMax 100
+                        , NumberInput.simpleStep 1
+                        , NumberInput.simpleLargeStep 10
+                        , NumberInput.simpleOnMsg identity
+                        ]
+                        state
+            in
+            Expect.pass
+        ]

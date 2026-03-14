@@ -1,0 +1,223 @@
+module Test.TreeView exposing (main)
+
+import Ui.TreeView as TreeView
+import Html
+import Test exposing (Test, describe, test)
+import Expect
+
+
+main : Test
+main =
+    describe "Ui.TreeView"
+        [ initTests
+        , updateTests
+        , functionTests
+        , queryTests
+        , viewTests
+        , simpleTests
+        ]
+
+
+sampleNodes : List TreeView.TreeNode
+sampleNodes =
+    [ TreeView.TreeNode
+        { id = "parent"
+        , label = "Parent"
+        , disabled = False
+        , children =
+            [ TreeView.TreeNode
+                { id = "child1"
+                , label = "Child 1"
+                , disabled = False
+                , children = []
+                }
+            , TreeView.TreeNode
+                { id = "child2"
+                , label = "Child 2"
+                , disabled = False
+                , children =
+                    [ TreeView.TreeNode
+                        { id = "grandchild"
+                        , label = "Grandchild"
+                        , disabled = False
+                        , children = []
+                        }
+                    ]
+                }
+            ]
+        }
+    ]
+
+
+sampleConfig : TreeView.Config
+sampleConfig =
+    { id = "test-tree"
+    , nodes = sampleNodes
+    }
+
+
+initTests : Test
+initTests =
+    describe "init"
+        [ test "starts with no expanded nodes" <| \_ ->
+            Expect.equal (TreeView.expandedNodes (TreeView.init sampleConfig)) []
+        , test "starts with no selected node" <| \_ ->
+            Expect.equal (TreeView.selectedNode (TreeView.init sampleConfig)) Nothing
+        ]
+
+
+updateTests : Test
+updateTests =
+    describe "update"
+        [ test "ExpandNode expands a node" <| \_ ->
+            let
+                ( state, _ ) = TreeView.update (TreeView.ExpandNode "parent") (TreeView.init sampleConfig)
+            in
+            Expect.equal (List.member "parent" (TreeView.expandedNodes state)) True
+        , test "ExpandNode produces NodeToggled True" <| \_ ->
+            let
+                ( _, outMsg ) = TreeView.update (TreeView.ExpandNode "parent") (TreeView.init sampleConfig)
+            in
+            Expect.equal outMsg (Just (TreeView.NodeToggled "parent" True))
+        , test "CollapseNode collapses a node" <| \_ ->
+            let
+                ( expanded, _ ) = TreeView.update (TreeView.ExpandNode "parent") (TreeView.init sampleConfig)
+                ( state, _ ) = TreeView.update (TreeView.CollapseNode "parent") expanded
+            in
+            Expect.equal (List.member "parent" (TreeView.expandedNodes state)) False
+        , test "CollapseNode produces NodeToggled False" <| \_ ->
+            let
+                ( expanded, _ ) = TreeView.update (TreeView.ExpandNode "parent") (TreeView.init sampleConfig)
+                ( _, outMsg ) = TreeView.update (TreeView.CollapseNode "parent") expanded
+            in
+            Expect.equal outMsg (Just (TreeView.NodeToggled "parent" False))
+        , test "ToggleNode toggles expand state" <| \_ ->
+            let
+                ( expanded, _ ) = TreeView.update (TreeView.ToggleNode "parent") (TreeView.init sampleConfig)
+            in
+            Expect.equal (List.member "parent" (TreeView.expandedNodes expanded)) True
+        , test "SelectNode selects a node" <| \_ ->
+            let
+                ( state, _ ) = TreeView.update (TreeView.SelectNode "child1") (TreeView.init sampleConfig)
+            in
+            Expect.equal (TreeView.selectedNode state) (Just "child1")
+        , test "SelectNode produces NodeSelected" <| \_ ->
+            let
+                ( _, outMsg ) = TreeView.update (TreeView.SelectNode "child1") (TreeView.init sampleConfig)
+            in
+            Expect.equal outMsg (Just (TreeView.NodeSelected "child1"))
+        ]
+
+
+functionTests : Test
+functionTests =
+    describe "programmatic state functions"
+        [ test "expandNode adds to expanded" <| \_ ->
+            let
+                state = TreeView.expandNode "parent" (TreeView.init sampleConfig)
+            in
+            Expect.equal (List.member "parent" (TreeView.expandedNodes state)) True
+        , test "collapseNode removes from expanded" <| \_ ->
+            let
+                state =
+                    TreeView.init sampleConfig
+                        |> TreeView.expandNode "parent"
+                        |> TreeView.collapseNode "parent"
+            in
+            Expect.equal (List.member "parent" (TreeView.expandedNodes state)) False
+        , test "toggleNode toggles expanded state" <| \_ ->
+            let
+                state =
+                    TreeView.init sampleConfig
+                        |> TreeView.toggleNode "parent"
+            in
+            Expect.equal (List.member "parent" (TreeView.expandedNodes state)) True
+        ]
+
+
+queryTests : Test
+queryTests =
+    describe "queries"
+        [ test "expandedNodes returns list" <| \_ ->
+            let
+                state =
+                    TreeView.init sampleConfig
+                        |> TreeView.expandNode "parent"
+                        |> TreeView.expandNode "child2"
+            in
+            Expect.equal (List.length (TreeView.expandedNodes state)) 2
+        , test "selectedNode returns Maybe" <| \_ ->
+            let
+                ( state, _ ) = TreeView.update (TreeView.SelectNode "child1") (TreeView.init sampleConfig)
+            in
+            Expect.equal (TreeView.selectedNode state) (Just "child1")
+        ]
+
+
+viewTests : Test
+viewTests =
+    describe "view"
+        [ test "tree view renders" <| \_ ->
+            let
+                _ = TreeView.view sampleConfig sampleViewCfg (TreeView.init sampleConfig)
+            in
+            Expect.pass
+        , test "tree view with expanded nodes renders" <| \_ ->
+            let
+                state = TreeView.expandNode "parent" (TreeView.init sampleConfig)
+                _ = TreeView.view sampleConfig sampleViewCfg state
+            in
+            Expect.pass
+        ]
+
+
+sampleViewCfg : TreeView.ViewConfig String
+sampleViewCfg =
+    { toMsg = \_ -> "msg"
+    , tree = \attrs children -> Html.div attrs children
+    , node = \treeNode state attrs children -> Html.div attrs (Html.text "node" :: children)
+    }
+
+
+simpleTests : Test
+simpleTests =
+    describe "simple"
+        [ test "simple renders static (no toMsg)" <| \_ ->
+            let
+                state = TreeView.init sampleConfig
+                _ = TreeView.simple "test-tree"
+                        [ TreeView.simpleNode (TreeView.TreeNode { id = "root", label = "Root", disabled = False, children = [] })
+                        ]
+                        state
+            in
+            Expect.pass
+        , test "simple renders with onMsg" <| \_ ->
+            let
+                state = TreeView.init sampleConfig
+                _ = TreeView.simple "test-tree"
+                        [ TreeView.simpleNode (TreeView.TreeNode { id = "root", label = "Root", disabled = False, children = [] })
+                        , TreeView.simpleOnMsg identity
+                        ]
+                        state
+            in
+            Expect.pass
+        , test "simple with nested nodes" <| \_ ->
+            let
+                state = TreeView.init sampleConfig
+                _ = TreeView.simple "test-tree"
+                        [ TreeView.simpleNode
+                            (TreeView.TreeNode
+                                { id = "parent"
+                                , label = "Parent"
+                                , disabled = False
+                                , children =
+                                    [ TreeView.TreeNode { id = "child", label = "Child", disabled = False, children = [] }
+                                    ]
+                                }
+                            )
+                        , TreeView.simpleOnMsg identity
+                        ]
+                        state
+            in
+            Expect.pass
+        ]

@@ -1,0 +1,242 @@
+module Ui.Attribute exposing
+    ( Attribute
+    , none, disabled, ariaLabel, ariaDescribedBy
+    , id, role, htmlAttribute
+    , toAttributes
+    , SimpleAttribute
+    , simple
+    , simpleDisabled, simpleAriaLabel, simpleAriaDescribedBy
+    , simpleId, simpleRole, simpleHtmlAttributes
+    )
+
+{-| Core abstraction for the modifier pattern used across headless UI
+components.
+
+Attributes are semantic descriptors that get resolved into concrete
+`Html.Attribute` values at render time. This indirection allows components
+to accept a uniform modifier list while keeping ARIA attribute generation
+centralized and consistent.
+
+# Attribute Type
+@docs Attribute
+
+# Constructors
+@docs none, disabled, ariaLabel, ariaDescribedBy, id, role, htmlAttribute
+
+# Resolution
+@docs toAttributes
+
+# Simple Builder API
+@docs SimpleAttribute, simple, simpleDisabled, simpleAriaLabel, simpleAriaDescribedBy, simpleId, simpleRole, simpleHtmlAttributes
+-}
+
+import Html
+import Html.Attributes as Attr
+
+
+-- TYPES
+
+
+{-| A semantic attribute that can be resolved into one or more
+`Html.Attribute` values. Use the constructor functions below to build
+these, then pass a list to `toAttributes` for resolution. -}
+type Attribute msg
+    = None
+    | Disabled
+    | AriaLabel String
+    | AriaDescribedBy String
+    | Id String
+    | Role String
+    | HtmlAttribute (Html.Attribute msg)
+
+
+-- CONSTRUCTORS
+
+
+{-| A no-op attribute that produces no HTML output. Useful as a default
+when conditionally applying attributes. -}
+none : Attribute msg
+none =
+    None
+
+
+{-| Mark the element as disabled via `aria-disabled="true"` and the
+native `disabled` property. -}
+disabled : Attribute msg
+disabled =
+    Disabled
+
+
+{-| Set the accessible label for the element via `aria-label`. Use this
+when a visible text label is not present. -}
+ariaLabel : String -> Attribute msg
+ariaLabel s =
+    AriaLabel s
+
+
+{-| Associate the element with a description element via
+`aria-describedby`. The string should be the ID of the describing
+element. -}
+ariaDescribedBy : String -> Attribute msg
+ariaDescribedBy s =
+    AriaDescribedBy s
+
+
+{-| Set the element's `id` attribute. -}
+id : String -> Attribute msg
+id s =
+    Id s
+
+
+{-| Set the element's ARIA `role` attribute. -}
+role : String -> Attribute msg
+role s =
+    Role s
+
+
+{-| Pass through a raw `Html.Attribute` for cases not covered by the
+semantic constructors. -}
+htmlAttribute : Html.Attribute msg -> Attribute msg
+htmlAttribute a =
+    HtmlAttribute a
+
+
+-- RESOLUTION
+
+
+{-| Convert a list of semantic `Attribute` values into concrete
+`Html.Attribute` values suitable for passing to an HTML element.
+
+`None` attributes are silently dropped, `Disabled` expands into both
+the ARIA and native disabled attributes, and all others map to their
+corresponding HTML attribute. -}
+toAttributes : List (Attribute msg) -> List (Html.Attribute msg)
+toAttributes attrs =
+    List.concatMap toAttribute attrs
+
+
+toAttribute : Attribute msg -> List (Html.Attribute msg)
+toAttribute attr =
+    case attr of
+        None ->
+            []
+
+        Disabled ->
+            [ Attr.attribute "aria-disabled" "true"
+            , Attr.disabled True
+            ]
+
+        AriaLabel s ->
+            [ Attr.attribute "aria-label" s ]
+
+        AriaDescribedBy s ->
+            [ Attr.attribute "aria-describedby" s ]
+
+        Id s ->
+            [ Attr.id s ]
+
+        Role s ->
+            [ Attr.attribute "role" s ]
+
+        HtmlAttribute a ->
+            [ a ]
+
+
+
+-- SIMPLE BUILDER API
+
+
+{-| Opaque attribute type for the builder-style `simple` API. -}
+type SimpleAttribute msg
+    = SimpleAttribute (AttributeBuilder msg -> AttributeBuilder msg)
+
+
+{-| Builder record holding all configuration for a simple attributed
+element. -}
+type alias AttributeBuilder msg =
+    { isDisabled : Bool
+    , ariaLabel : Maybe String
+    , ariaDescribedBy : Maybe String
+    , id : Maybe String
+    , role : Maybe String
+    , htmlAttributes : List (Html.Attribute msg)
+    }
+
+
+defaultAttributeBuilder : AttributeBuilder msg
+defaultAttributeBuilder =
+    { isDisabled = False
+    , ariaLabel = Nothing
+    , ariaDescribedBy = Nothing
+    , id = Nothing
+    , role = Nothing
+    , htmlAttributes = []
+    }
+
+
+{-| Render a `span` element with the given semantic attributes applied.
+
+Defaults to a plain span with no attributes. Use the `simple*`
+modifiers to configure it.
+
+    Ui.Attribute.simple
+        [ Ui.Attribute.simpleRole "status"
+        , Ui.Attribute.simpleAriaLabel "Loading"
+        ]
+        [ Html.text "Loading..." ]
+-}
+simple : List (SimpleAttribute msg) -> List (Html.Html msg) -> Html.Html msg
+simple attrs children =
+    let
+        builder =
+            List.foldl applySimpleAttr defaultAttributeBuilder attrs
+
+        semanticAttrs =
+            (if builder.isDisabled then [ disabled ] else [])
+                ++ (Maybe.map (\s -> [ ariaLabel s ]) builder.ariaLabel |> Maybe.withDefault [])
+                ++ (Maybe.map (\s -> [ ariaDescribedBy s ]) builder.ariaDescribedBy |> Maybe.withDefault [])
+                ++ (Maybe.map (\s -> [ id s ]) builder.id |> Maybe.withDefault [])
+                ++ (Maybe.map (\s -> [ role s ]) builder.role |> Maybe.withDefault [])
+    in
+    Html.span (toAttributes semanticAttrs ++ builder.htmlAttributes) children
+
+
+applySimpleAttr : SimpleAttribute msg -> AttributeBuilder msg -> AttributeBuilder msg
+applySimpleAttr (SimpleAttribute f) builder =
+    f builder
+
+
+{-| Mark the element as disabled in the simple API. -}
+simpleDisabled : SimpleAttribute msg
+simpleDisabled =
+    SimpleAttribute (\b -> { b | isDisabled = True })
+
+
+{-| Set the accessible label in the simple API. -}
+simpleAriaLabel : String -> SimpleAttribute msg
+simpleAriaLabel s =
+    SimpleAttribute (\b -> { b | ariaLabel = Just s })
+
+
+{-| Set the aria-describedby reference in the simple API. -}
+simpleAriaDescribedBy : String -> SimpleAttribute msg
+simpleAriaDescribedBy s =
+    SimpleAttribute (\b -> { b | ariaDescribedBy = Just s })
+
+
+{-| Set the element ID in the simple API. -}
+simpleId : String -> SimpleAttribute msg
+simpleId i =
+    SimpleAttribute (\b -> { b | id = Just i })
+
+
+{-| Set the ARIA role in the simple API. -}
+simpleRole : String -> SimpleAttribute msg
+simpleRole s =
+    SimpleAttribute (\b -> { b | role = Just s })
+
+
+{-| Add raw HTML attributes in the simple API. -}
+simpleHtmlAttributes : List (Html.Attribute msg) -> SimpleAttribute msg
+simpleHtmlAttributes htmlAttrs =
+    SimpleAttribute (\b -> { b | htmlAttributes = b.htmlAttributes ++ htmlAttrs })

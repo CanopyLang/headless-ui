@@ -1,0 +1,178 @@
+module Test.AlertDialog exposing (main)
+
+import Ui.AlertDialog as AlertDialog
+import Html
+import Test exposing (Test, describe, test)
+import Expect
+
+
+main : Test
+main =
+    describe "Ui.AlertDialog"
+        [ initTests
+        , updateTests
+        , controlledModeTests
+        , viewTests
+        , simpleTests
+        ]
+
+
+sampleConfig : AlertDialog.Config
+sampleConfig =
+    { id = "test-alert-dialog"
+    }
+
+
+initTests : Test
+initTests =
+    describe "init"
+        [ test "init starts closed" <| \_ ->
+            Expect.equal (AlertDialog.isOpen (AlertDialog.init sampleConfig)) False
+        ]
+
+
+updateTests : Test
+updateTests =
+    describe "update"
+        [ test "Open msg opens" <| \_ ->
+            let
+                ( state, _ ) = AlertDialog.update AlertDialog.Open (AlertDialog.init sampleConfig)
+            in
+            Expect.equal (AlertDialog.isOpen state) True
+        , test "Open produces no OutMsg" <| \_ ->
+            let
+                ( _, outMsg ) = AlertDialog.update AlertDialog.Open (AlertDialog.init sampleConfig)
+            in
+            Expect.equal outMsg Nothing
+        , test "Close msg closes" <| \_ ->
+            let
+                opened = AlertDialog.open (AlertDialog.init sampleConfig)
+                ( state, _ ) = AlertDialog.update AlertDialog.Close opened
+            in
+            Expect.equal (AlertDialog.isOpen state) False
+        , test "Close produces no OutMsg" <| \_ ->
+            let
+                opened = AlertDialog.open (AlertDialog.init sampleConfig)
+                ( _, outMsg ) = AlertDialog.update AlertDialog.Close opened
+            in
+            Expect.equal outMsg Nothing
+        , test "Confirm closes dialog" <| \_ ->
+            let
+                opened = AlertDialog.open (AlertDialog.init sampleConfig)
+                ( state, _ ) = AlertDialog.update AlertDialog.Confirm opened
+            in
+            Expect.equal (AlertDialog.isOpen state) False
+        , test "Confirm produces Confirmed" <| \_ ->
+            let
+                opened = AlertDialog.open (AlertDialog.init sampleConfig)
+                ( _, outMsg ) = AlertDialog.update AlertDialog.Confirm opened
+            in
+            Expect.equal outMsg (Just AlertDialog.Confirmed)
+        , test "Cancel closes dialog" <| \_ ->
+            let
+                opened = AlertDialog.open (AlertDialog.init sampleConfig)
+                ( state, _ ) = AlertDialog.update AlertDialog.Cancel opened
+            in
+            Expect.equal (AlertDialog.isOpen state) False
+        , test "Cancel produces Cancelled" <| \_ ->
+            let
+                opened = AlertDialog.open (AlertDialog.init sampleConfig)
+                ( _, outMsg ) = AlertDialog.update AlertDialog.Cancel opened
+            in
+            Expect.equal outMsg (Just AlertDialog.Cancelled)
+        ]
+
+
+controlledModeTests : Test
+controlledModeTests =
+    describe "controlled mode"
+        [ test "open function opens" <| \_ ->
+            Expect.equal (AlertDialog.isOpen (AlertDialog.open (AlertDialog.init sampleConfig))) True
+        , test "close function closes" <| \_ ->
+            Expect.equal
+                (AlertDialog.isOpen (AlertDialog.close (AlertDialog.open (AlertDialog.init sampleConfig))))
+                False
+        , test "open is idempotent" <| \_ ->
+            Expect.equal
+                (AlertDialog.isOpen (AlertDialog.open (AlertDialog.open (AlertDialog.init sampleConfig))))
+                True
+        , test "close is idempotent" <| \_ ->
+            Expect.equal
+                (AlertDialog.isOpen (AlertDialog.close (AlertDialog.close (AlertDialog.init sampleConfig))))
+                False
+        ]
+
+
+viewTests : Test
+viewTests =
+    describe "view"
+        [ test "view closed" <| \_ ->
+            let
+                _ = AlertDialog.view sampleConfig sampleViewCfg (AlertDialog.init sampleConfig)
+            in
+            Expect.pass
+        , test "view open" <| \_ ->
+            let
+                _ = AlertDialog.view sampleConfig sampleViewCfg (AlertDialog.open (AlertDialog.init sampleConfig))
+            in
+            Expect.pass
+        , test "view with description" <| \_ ->
+            let
+                viewCfg = { sampleViewCfg | description = Just (\attrs -> Html.p attrs [ Html.text "Are you sure?" ]) }
+                _ = AlertDialog.view sampleConfig viewCfg (AlertDialog.open (AlertDialog.init sampleConfig))
+            in
+            Expect.pass
+        ]
+
+
+sampleViewCfg : AlertDialog.ViewConfig String
+sampleViewCfg =
+    { toMsg = \_ -> "msg"
+    , trigger = \attrs -> Html.button attrs [ Html.text "Delete" ]
+    , content = \attrs -> Html.div attrs [ Html.text "Content" ]
+    , title = \attrs -> Html.h2 attrs [ Html.text "Confirm Delete" ]
+    , description = Nothing
+    , confirmButton = \attrs -> Html.button attrs [ Html.text "Confirm" ]
+    , cancelButton = \attrs -> Html.button attrs [ Html.text "Cancel" ]
+    }
+
+
+simpleTests : Test
+simpleTests =
+    describe "simple"
+        [ test "simple renders static (no toMsg)" <| \_ ->
+            let
+                state = AlertDialog.init sampleConfig
+                _ = AlertDialog.simple "test-alert-dialog"
+                        [ AlertDialog.simpleTitle "Confirm Delete"
+                        , AlertDialog.simpleDescription "Are you sure?"
+                        ]
+                        state
+            in
+            Expect.pass
+        , test "simple renders with onMsg" <| \_ ->
+            let
+                state = AlertDialog.init sampleConfig
+                _ = AlertDialog.simple "test-alert-dialog"
+                        [ AlertDialog.simpleTitle "Confirm Delete"
+                        , AlertDialog.simpleDescription "Are you sure?"
+                        , AlertDialog.simpleOnMsg identity
+                        ]
+                        state
+            in
+            Expect.pass
+        , test "simple with attributes" <| \_ ->
+            let
+                state = AlertDialog.init sampleConfig
+                _ = AlertDialog.simple "test-alert-dialog"
+                        [ AlertDialog.simpleTitle "Confirm Delete"
+                        , AlertDialog.simpleDescription "Are you sure?"
+                        , AlertDialog.simpleTriggerLabel "Delete"
+                        , AlertDialog.simpleConfirmLabel "Yes, delete"
+                        , AlertDialog.simpleCancelLabel "Cancel"
+                        , AlertDialog.simpleOnMsg identity
+                        ]
+                        state
+            in
+            Expect.pass
+        ]

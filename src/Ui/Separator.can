@@ -1,0 +1,159 @@
+module Ui.Separator exposing
+    ( Orientation(..)
+    , view
+    , SimpleAttribute
+    , simple
+    , simpleVertical, simpleNonDecorative, simpleHtmlAttributes
+    )
+
+{-| Stateless accessible separator implementing the WAI-ARIA separator
+pattern.
+
+Renders a visual divider between sections of content. A decorative
+separator is hidden from assistive technologies (`role="none"`,
+`aria-hidden="true"`). A non-decorative separator exposes
+`role="separator"` with the appropriate `aria-orientation` so screen
+readers can convey the structural boundary to users.
+
+# Types
+@docs Orientation
+
+# View
+@docs view
+-}
+
+import Html
+import Html.Attributes as Attr
+
+
+-- TYPES
+
+
+{-| The axis along which the separator divides content.
+
+  - `Horizontal` -- separates content stacked vertically (the default
+    for most layouts)
+  - `Vertical` -- separates content arranged side by side
+-}
+type Orientation
+    = Horizontal
+    | Vertical
+
+
+-- VIEW
+
+
+{-| Render an accessible separator element.
+
+  - `orientation` -- whether the separator runs horizontally or
+    vertically
+  - `decorative` -- when `True`, the separator is purely visual and is
+    hidden from assistive technologies; when `False`, it is announced
+    as a structural separator
+
+The second argument is a list of additional HTML attributes for
+styling or layout purposes.
+
+    Ui.Separator.view
+        { orientation = Horizontal, decorative = True }
+        [ Attr.style "border-bottom" "1px solid #ccc" ]
+-}
+view : { orientation : Orientation, decorative : Bool } -> List (Html.Attribute msg) -> Html.Html msg
+view config attrs =
+    let
+        ariaAttrs =
+            if config.decorative then
+                [ Attr.attribute "role" "none"
+                , Attr.attribute "aria-hidden" "true"
+                ]
+            else
+                [ Attr.attribute "role" "separator"
+                , Attr.attribute "aria-orientation" (orientationStr config.orientation)
+                ]
+    in
+    Html.div (ariaAttrs ++ attrs) []
+
+
+-- HELPERS
+
+
+orientationStr : Orientation -> String
+orientationStr orientation =
+    case orientation of
+        Horizontal ->
+            "horizontal"
+
+        Vertical ->
+            "vertical"
+
+
+
+-- SIMPLE BUILDER API
+
+
+{-| Opaque attribute type for the builder-style `simple` API. -}
+type SimpleAttribute msg
+    = SimpleAttribute (SeparatorBuilder msg -> SeparatorBuilder msg)
+
+
+{-| Builder record holding all configuration for a simple separator. -}
+type alias SeparatorBuilder msg =
+    { orientation : Orientation
+    , decorative : Bool
+    , htmlAttributes : List (Html.Attribute msg)
+    }
+
+
+defaultSeparatorBuilder : SeparatorBuilder msg
+defaultSeparatorBuilder =
+    { orientation = Horizontal
+    , decorative = True
+    , htmlAttributes = []
+    }
+
+
+{-| Render a separator using the builder API.
+
+Defaults to a horizontal decorative separator. Use `simpleVertical` and
+`simpleNonDecorative` to change the defaults.
+
+    Ui.Separator.simple []
+
+    Ui.Separator.simple
+        [ Ui.Separator.simpleVertical
+        , Ui.Separator.simpleNonDecorative
+        ]
+-}
+simple : List (SimpleAttribute msg) -> Html.Html msg
+simple attrs =
+    let
+        builder =
+            List.foldl applySimpleAttr defaultSeparatorBuilder attrs
+    in
+    view
+        { orientation = builder.orientation, decorative = builder.decorative }
+        builder.htmlAttributes
+
+
+applySimpleAttr : SimpleAttribute msg -> SeparatorBuilder msg -> SeparatorBuilder msg
+applySimpleAttr (SimpleAttribute f) builder =
+    f builder
+
+
+{-| Set the separator orientation to vertical. -}
+simpleVertical : SimpleAttribute msg
+simpleVertical =
+    SimpleAttribute (\b -> { b | orientation = Vertical })
+
+
+{-| Mark the separator as non-decorative so it is announced by assistive
+technologies. -}
+simpleNonDecorative : SimpleAttribute msg
+simpleNonDecorative =
+    SimpleAttribute (\b -> { b | decorative = False })
+
+
+{-| Add raw HTML attributes in the simple API. -}
+simpleHtmlAttributes : List (Html.Attribute msg) -> SimpleAttribute msg
+simpleHtmlAttributes htmlAttrs =
+    SimpleAttribute (\b -> { b | htmlAttributes = b.htmlAttributes ++ htmlAttrs })

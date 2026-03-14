@@ -1,0 +1,630 @@
+module Ui.ToggleGroup exposing
+    ( State, Msg(..), OutMsg(..)
+    , Mode(..), Item, Orientation(..)
+    , Config, ViewConfig
+    , init, update, view
+    , pressedItems, focusedIndex
+    , SimpleAttribute
+    , simple
+    , simpleItem, simpleItemDisabled
+    , simpleMode, simpleOrientation, simpleDisabled
+    , simpleOnMsg
+    , simpleRenderGroup, simpleRenderItem
+    , simpleHtmlAttributes
+    )
+
+{-| Accessible toggle group implementing a group of related toggle
+buttons that can operate in single-select (radio-like) or
+multi-select (checkbox-like) mode.
+
+Provides keyboard navigation (arrow keys move focus, Home/End jump
+to first/last), correct ARIA roles and `aria-pressed` state, and
+roving tabindex.
+
+# State
+@docs State, Msg, OutMsg
+
+# Configuration
+@docs Mode, Item, Orientation, Config, ViewConfig
+
+# TEA
+@docs init, update, view
+
+# Queries
+@docs pressedItems, focusedIndex
+-}
+
+import Html
+import Html.Attributes as Attr
+import Html.Events as Events
+import Json.Decode as Decode
+import Ui.Internal.Id as Id
+import Ui.Internal.Keys as Keys
+import Ui.Internal.KeyHandler as KeyHandler
+import Ui.Internal.ListNav as ListNav
+
+
+-- TYPES
+
+
+{-| Opaque component state. Store in your model. -}
+type State
+    = State StateRecord
+
+
+type alias StateRecord =
+    { pressed : List String
+    , focusedIndex : Int
+    , itemCount : Int
+    }
+
+
+{-| Selection mode for the toggle group.
+
+- `Single` — only one item can be pressed at a time (radio-like)
+- `Multiple` — any number of items can be pressed (checkbox-like)
+-}
+type Mode
+    = Single
+    | Multiple
+
+
+{-| Navigation orientation for the toggle group. Horizontal uses
+Left/Right arrow keys; Vertical uses Up/Down arrow keys. -}
+type Orientation
+    = Horizontal
+    | Vertical
+
+
+{-| Configuration for a single toggle item within the group. -}
+type alias Item =
+    { id : String
+    , label : String
+    , disabled : Bool
+    }
+
+
+{-| Internal messages. Delegate to `update`.
+
+- `ToggleItem String` — toggle the pressed state of an item by ID
+- `FocusItem Int` — focus a specific item by index
+- `MovePrev` — move focus to the previous item
+- `MoveNext` — move focus to the next item
+- `MoveFirst` — move focus to the first item
+- `MoveLast` — move focus to the last item
+-}
+type Msg
+    = ToggleItem String
+    | FocusItem Int
+    | MovePrev
+    | MoveNext
+    | MoveFirst
+    | MoveLast
+
+
+{-| Meaningful events communicated to the parent when the set of
+pressed items changes.
+
+- `Changed (List String)` — carries the new list of pressed item IDs
+-}
+type OutMsg
+    = Changed (List String)
+
+
+{-| Component configuration. -}
+type alias Config =
+    { id : String
+    , items : List Item
+    , mode : Mode
+    , orientation : Orientation
+    , disabled : Bool
+    }
+
+
+{-| Rendering configuration. The parent provides functions that produce
+the actual HTML, receiving ARIA attributes to spread onto elements. -}
+type alias ViewConfig msg =
+    { toMsg : Msg -> msg
+    , group :
+        List (Html.Attribute msg)
+        -> List (Html.Html msg)
+        -> Html.Html msg
+    , item :
+        Item
+        -> { isPressed : Bool, isFocused : Bool }
+        -> List (Html.Attribute msg)
+        -> Html.Html msg
+    }
+
+
+-- INIT
+
+
+{-| Initialize toggle group state from a config and initial set of
+pressed item IDs. The config is needed to determine the item count
+for navigation wrapping. -}
+init : Config -> State
+init config =
+    State
+        { pressed = []
+        , focusedIndex = 0
+        , itemCount = List.length config.items
+        }
+
+
+{-| Initialize toggle group state with specific pressed items. -}
+initWithPressed : Config -> List String -> State
+initWithPressed config initialPressed =
+    State
+        { pressed = initialPressed
+        , focusedIndex = 0
+        , itemCount = List.length config.items
+        }
+
+
+-- UPDATE
+
+
+{-| Process an internal message. Returns updated state and an optional
+OutMsg when the set of pressed items changes. -}
+update : Config -> Msg -> State -> ( State, Maybe OutMsg )
+update config msg (State state) =
+    case msg of
+        ToggleItem itemId ->
+            toggleItem config state itemId
+
+        FocusItem idx ->
+            ( State { state | focusedIndex = idx }, Nothing )
+
+        MovePrev ->
+            let
+                newIndex =
+                    findPrevEnabled config.items state.focusedIndex state.itemCount
+            in
+            ( State { state | focusedIndex = newIndex }, Nothing )
+
+        MoveNext ->
+            let
+                newIndex =
+                    findNextEnabled config.items state.focusedIndex state.itemCount
+            in
+            ( State { state | focusedIndex = newIndex }, Nothing )
+
+        MoveFirst ->
+            let
+                newIndex =
+                    findFirstEnabled config.items 0
+            in
+            ( State { state | focusedIndex = newIndex }, Nothing )
+
+        MoveLast ->
+            let
+                newIndex =
+                    findLastEnabled config.items (state.itemCount - 1)
+            in
+            ( State { state | focusedIndex = newIndex }, Nothing )
+
+
+toggleItem : Config -> StateRecord -> String -> ( State, Maybe OutMsg )
+toggleItem config state itemId =
+    let
+        itemDisabled =
+            isItemDisabled config.items itemId
+    in
+    if config.disabled || itemDisabled then
+        ( State state, Nothing )
+    else
+        case config.mode of
+            Single ->
+                let
+                    newPressed =
+                        [ itemId ]
+                in
+                ( State { state | pressed = newPressed }
+                , Just (Changed newPressed)
+                )
+
+            Multiple ->
+                let
+                    newPressed =
+                        if List.member itemId state.pressed then
+                            List.filter (\id -> id /= itemId) state.pressed
+                        else
+                            state.pressed ++ [ itemId ]
+                in
+                ( State { state | pressed = newPressed }
+                , Just (Changed newPressed)
+                )
+
+
+isItemDisabled : List Item -> String -> Bool
+isItemDisabled items itemId =
+    case items of
+        [] ->
+            False
+
+        item :: rest ->
+            if item.id == itemId then
+                item.disabled
+            else
+                isItemDisabled rest itemId
+
+
+-- NAVIGATION HELPERS
+
+
+{-| Find the previous enabled item index, skipping disabled items
+and wrapping around. -}
+findPrevEnabled : List Item -> Int -> Int -> Int
+findPrevEnabled items current count =
+    if count <= 0 then
+        0
+    else
+        findPrevEnabledHelp items current count count
+
+
+findPrevEnabledHelp : List Item -> Int -> Int -> Int -> Int
+findPrevEnabledHelp items current count remaining =
+    if remaining <= 0 then
+        current
+    else
+        let
+            candidate =
+                ListNav.wrapIndex current -1 count
+        in
+        case ListNav.getAt candidate items of
+            Just item ->
+                if item.disabled then
+                    findPrevEnabledHelp items candidate count (remaining - 1)
+                else
+                    candidate
+
+            Nothing ->
+                current
+
+
+{-| Find the next enabled item index, skipping disabled items
+and wrapping around. -}
+findNextEnabled : List Item -> Int -> Int -> Int
+findNextEnabled items current count =
+    if count <= 0 then
+        0
+    else
+        findNextEnabledHelp items current count count
+
+
+findNextEnabledHelp : List Item -> Int -> Int -> Int -> Int
+findNextEnabledHelp items current count remaining =
+    if remaining <= 0 then
+        current
+    else
+        let
+            candidate =
+                ListNav.wrapIndex current 1 count
+        in
+        case ListNav.getAt candidate items of
+            Just item ->
+                if item.disabled then
+                    findNextEnabledHelp items candidate count (remaining - 1)
+                else
+                    candidate
+
+            Nothing ->
+                current
+
+
+{-| Find the first enabled item index, scanning forward. -}
+findFirstEnabled : List Item -> Int -> Int
+findFirstEnabled items startIdx =
+    findFirstEnabledHelp items startIdx (List.length items)
+
+
+findFirstEnabledHelp : List Item -> Int -> Int -> Int
+findFirstEnabledHelp items idx count =
+    if idx >= count then
+        0
+    else
+        case ListNav.getAt idx items of
+            Just item ->
+                if item.disabled then
+                    findFirstEnabledHelp items (idx + 1) count
+                else
+                    idx
+
+            Nothing ->
+                0
+
+
+{-| Find the last enabled item index, scanning backward. -}
+findLastEnabled : List Item -> Int -> Int
+findLastEnabled items startIdx =
+    findLastEnabledHelp items startIdx
+
+
+findLastEnabledHelp : List Item -> Int -> Int
+findLastEnabledHelp items idx =
+    if idx < 0 then
+        0
+    else
+        case ListNav.getAt idx items of
+            Just item ->
+                if item.disabled then
+                    findLastEnabledHelp items (idx - 1)
+                else
+                    idx
+
+            Nothing ->
+                0
+
+
+-- QUERIES
+
+
+{-| Get the list of currently pressed item IDs. -}
+pressedItems : State -> List String
+pressedItems (State state) =
+    state.pressed
+
+
+{-| Get the index of the currently focused item. -}
+focusedIndex : State -> Int
+focusedIndex (State state) =
+    state.focusedIndex
+
+
+-- VIEW
+
+
+{-| Render the toggle group with correct ARIA attributes. Each item
+receives `aria-pressed`, `aria-disabled`, and a roving tabindex so
+only the focused item participates in the tab order. -}
+view : Config -> ViewConfig msg -> State -> Html.Html msg
+view config viewCfg (State state) =
+    let
+        groupAttrs =
+            [ Attr.attribute "role" "group"
+            , Attr.id config.id
+            , Attr.attribute "aria-disabled" (KeyHandler.boolStr config.disabled)
+            , orientationAttr config.orientation
+            ]
+
+        renderedItems =
+            List.indexedMap (viewItem config viewCfg state) config.items
+    in
+    viewCfg.group groupAttrs renderedItems
+
+
+viewItem : Config -> ViewConfig msg -> StateRecord -> Int -> Item -> Html.Html msg
+viewItem config viewCfg state index item =
+    let
+        itemIsPressed =
+            List.member item.id state.pressed
+
+        isFocused =
+            index == state.focusedIndex
+
+        tabIdx =
+            if isFocused then 0 else -1
+
+        isDisabled =
+            config.disabled || item.disabled
+
+        attrs =
+            [ Attr.attribute "aria-pressed" (KeyHandler.boolStr itemIsPressed)
+            , Attr.attribute "aria-disabled" (KeyHandler.boolStr isDisabled)
+            , Attr.id (Id.build config.id ("item-" ++ String.fromInt index))
+            , Attr.tabindex tabIdx
+            , if isDisabled then
+                Attr.class ""
+              else
+                Events.onClick (viewCfg.toMsg (ToggleItem item.id))
+            , if isDisabled then
+                Attr.class ""
+              else
+                itemKeyDown config viewCfg item
+            ]
+    in
+    viewCfg.item item { isPressed = itemIsPressed, isFocused = isFocused } attrs
+
+
+itemKeyDown : Config -> ViewConfig msg -> Item -> Html.Attribute msg
+itemKeyDown config viewCfg item =
+    let
+        prevKey =
+            case config.orientation of
+                Horizontal -> Keys.arrowLeft
+                Vertical -> Keys.arrowUp
+
+        nextKey =
+            case config.orientation of
+                Horizontal -> Keys.arrowRight
+                Vertical -> Keys.arrowDown
+    in
+    KeyHandler.preventDefaultOnKeyDown viewCfg.toMsg
+        [ ( prevKey, MovePrev )
+        , ( nextKey, MoveNext )
+        , ( Keys.home, MoveFirst )
+        , ( Keys.end, MoveLast )
+        , ( Keys.enter, ToggleItem item.id )
+        , ( Keys.space, ToggleItem item.id )
+        ]
+
+
+-- HELPERS
+
+
+orientationAttr : Orientation -> Html.Attribute msg
+orientationAttr orient =
+    case orient of
+        Horizontal ->
+            Attr.attribute "aria-orientation" "horizontal"
+
+        Vertical ->
+            Attr.attribute "aria-orientation" "vertical"
+
+
+-- BUILDER API
+
+
+{-| Opaque attribute for configuring the simple toggle group builder. -}
+type SimpleAttribute msg
+    = SimpleAttribute (ToggleGroupBuilder msg -> ToggleGroupBuilder msg)
+
+
+{-| Builder record holding all configuration for `simple`. -}
+type alias ToggleGroupBuilder msg =
+    { id : String
+    , items : List Item
+    , mode : Mode
+    , orientation : Orientation
+    , disabled : Bool
+    , toMsg : Maybe (Msg -> msg)
+    , renderGroup : Maybe (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg)
+    , renderItem : Maybe (Item -> { isPressed : Bool, isFocused : Bool } -> List (Html.Attribute msg) -> Html.Html msg)
+    , htmlAttributes : List (Html.Attribute msg)
+    }
+
+
+{-| Render a toggle group with sensible defaults. When `simpleOnMsg` is
+provided the full interactive `view` is used; otherwise a static HTML
+representation is rendered. -}
+simple : String -> List (SimpleAttribute msg) -> State -> Html.Html msg
+simple id attrs state =
+    let
+        defaultBuilder =
+            { id = id
+            , items = []
+            , mode = Single
+            , orientation = Horizontal
+            , disabled = False
+            , toMsg = Nothing
+            , renderGroup = Nothing
+            , renderItem = Nothing
+            , htmlAttributes = []
+            }
+
+        builder =
+            List.foldl (\(SimpleAttribute fn) b -> fn b) defaultBuilder attrs
+
+        groupRenderer =
+            Maybe.withDefault (\a c -> Html.div a c) builder.renderGroup
+
+        itemRenderer =
+            Maybe.withDefault
+                (\item _ a -> Html.button a [ Html.text item.label ])
+                builder.renderItem
+    in
+    case builder.toMsg of
+        Just wrap ->
+            let
+                config =
+                    { id = builder.id
+                    , items = builder.items
+                    , mode = builder.mode
+                    , orientation = builder.orientation
+                    , disabled = builder.disabled
+                    }
+
+                viewCfg =
+                    { toMsg = wrap
+                    , group = groupRenderer
+                    , item = itemRenderer
+                    }
+            in
+            view config viewCfg state
+
+        Nothing ->
+            simpleStaticToggleGroup builder groupRenderer itemRenderer state
+
+
+simpleStaticToggleGroup :
+    ToggleGroupBuilder msg
+    -> (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg)
+    -> (Item -> { isPressed : Bool, isFocused : Bool } -> List (Html.Attribute msg) -> Html.Html msg)
+    -> State
+    -> Html.Html msg
+simpleStaticToggleGroup builder groupRenderer itemRenderer (State state) =
+    let
+        groupAttrs =
+            [ Attr.attribute "role" "group"
+            , Attr.id builder.id
+            , Attr.attribute "aria-disabled" (KeyHandler.boolStr builder.disabled)
+            , orientationAttr builder.orientation
+            ] ++ builder.htmlAttributes
+
+        renderedItems =
+            List.indexedMap
+                (\index item ->
+                    let
+                        itemIsPressed =
+                            List.member item.id state.pressed
+
+                        isFocused =
+                            index == state.focusedIndex
+
+                        attrs =
+                            [ Attr.attribute "aria-pressed" (KeyHandler.boolStr itemIsPressed)
+                            , Attr.attribute "aria-disabled" (KeyHandler.boolStr (builder.disabled || item.disabled))
+                            , Attr.id (Id.build builder.id ("item-" ++ String.fromInt index))
+                            , Attr.tabindex (if isFocused then 0 else -1)
+                            ]
+                    in
+                    itemRenderer item { isPressed = itemIsPressed, isFocused = isFocused } attrs
+                )
+                builder.items
+    in
+    groupRenderer groupAttrs renderedItems
+
+
+{-| Add a toggle item. -}
+simpleItem : String -> String -> SimpleAttribute msg
+simpleItem itemId label =
+    SimpleAttribute (\b -> { b | items = b.items ++ [ { id = itemId, label = label, disabled = False } ] })
+
+
+{-| Add a disabled toggle item. -}
+simpleItemDisabled : String -> String -> SimpleAttribute msg
+simpleItemDisabled itemId label =
+    SimpleAttribute (\b -> { b | items = b.items ++ [ { id = itemId, label = label, disabled = True } ] })
+
+
+{-| Set the selection mode. -}
+simpleMode : Mode -> SimpleAttribute msg
+simpleMode m =
+    SimpleAttribute (\b -> { b | mode = m })
+
+
+{-| Set the navigation orientation. -}
+simpleOrientation : Orientation -> SimpleAttribute msg
+simpleOrientation o =
+    SimpleAttribute (\b -> { b | orientation = o })
+
+
+{-| Disable the entire toggle group. -}
+simpleDisabled : SimpleAttribute msg
+simpleDisabled =
+    SimpleAttribute (\b -> { b | disabled = True })
+
+
+{-| Provide a message wrapper to enable interactive behaviour. -}
+simpleOnMsg : (Msg -> msg) -> SimpleAttribute msg
+simpleOnMsg wrap =
+    SimpleAttribute (\b -> { b | toMsg = Just wrap })
+
+
+{-| Override the group container renderer. -}
+simpleRenderGroup : (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderGroup fn =
+    SimpleAttribute (\b -> { b | renderGroup = Just fn })
+
+
+{-| Override the item renderer. -}
+simpleRenderItem : (Item -> { isPressed : Bool, isFocused : Bool } -> List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderItem fn =
+    SimpleAttribute (\b -> { b | renderItem = Just fn })
+
+
+{-| Add extra HTML attributes to the root element. -}
+simpleHtmlAttributes : List (Html.Attribute msg) -> SimpleAttribute msg
+simpleHtmlAttributes a =
+    SimpleAttribute (\b -> { b | htmlAttributes = b.htmlAttributes ++ a })

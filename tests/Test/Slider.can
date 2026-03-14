@@ -1,0 +1,173 @@
+module Test.Slider exposing (main)
+
+import Ui.Slider as Slider
+import Html
+import Test exposing (Test, describe, test)
+import Expect
+
+
+main : Test
+main =
+    describe "Ui.Slider"
+        [ initTests
+        , updateTests
+        , clampTests
+        , queryTests
+        , viewTests
+        , simpleTests
+        ]
+
+
+sampleConfig : Slider.Config
+sampleConfig =
+    { id = "test-slider"
+    , min = 0
+    , max = 100
+    , step = 1
+    , largeStep = 10
+    , label = "Volume"
+    , disabled = False
+    , valueText = Nothing
+    }
+
+
+initTests : Test
+initTests =
+    describe "init"
+        [ test "init with value 50 returns 50" <| \_ ->
+            Expect.equal (Slider.value (Slider.init { value = 50 })) 50
+        ]
+
+
+updateTests : Test
+updateTests =
+    describe "update"
+        [ test "Increment adds step" <| \_ ->
+            let
+                ( state, _ ) = Slider.update sampleConfig Slider.Increment (Slider.init { value = 50 })
+            in
+            Expect.equal (Slider.value state) 51
+        , test "Decrement subtracts step" <| \_ ->
+            let
+                ( state, _ ) = Slider.update sampleConfig Slider.Decrement (Slider.init { value = 50 })
+            in
+            Expect.equal (Slider.value state) 49
+        , test "IncrementLarge adds largeStep" <| \_ ->
+            let
+                ( state, _ ) = Slider.update sampleConfig Slider.IncrementLarge (Slider.init { value = 50 })
+            in
+            Expect.equal (Slider.value state) 60
+        , test "DecrementLarge subtracts largeStep" <| \_ ->
+            let
+                ( state, _ ) = Slider.update sampleConfig Slider.DecrementLarge (Slider.init { value = 50 })
+            in
+            Expect.equal (Slider.value state) 40
+        , test "SetToMin sets to min" <| \_ ->
+            let
+                ( state, _ ) = Slider.update sampleConfig Slider.SetToMin (Slider.init { value = 50 })
+            in
+            Expect.equal (Slider.value state) 0
+        , test "SetToMax sets to max" <| \_ ->
+            let
+                ( state, _ ) = Slider.update sampleConfig Slider.SetToMax (Slider.init { value = 50 })
+            in
+            Expect.equal (Slider.value state) 100
+        , test "SetValue sets specific value" <| \_ ->
+            let
+                ( state, _ ) = Slider.update sampleConfig (Slider.SetValue 75) (Slider.init { value = 50 })
+            in
+            Expect.equal (Slider.value state) 75
+        , test "Increment produces Changed" <| \_ ->
+            let
+                ( _, outMsg ) = Slider.update sampleConfig Slider.Increment (Slider.init { value = 50 })
+            in
+            Expect.equal outMsg (Just (Slider.Changed 51))
+        ]
+
+
+clampTests : Test
+clampTests =
+    describe "clamping"
+        [ test "Increment at max clamps to max" <| \_ ->
+            let
+                ( state, _ ) = Slider.update sampleConfig Slider.Increment (Slider.init { value = 100 })
+            in
+            Expect.equal (Slider.value state) 100
+        , test "Decrement at min clamps to min" <| \_ ->
+            let
+                ( state, _ ) = Slider.update sampleConfig Slider.Decrement (Slider.init { value = 0 })
+            in
+            Expect.equal (Slider.value state) 0
+        , test "SetValue clamps to range" <| \_ ->
+            let
+                ( state, _ ) = Slider.update sampleConfig (Slider.SetValue 200) (Slider.init { value = 50 })
+            in
+            Expect.equal (Slider.value state) 100
+        ]
+
+
+queryTests : Test
+queryTests =
+    describe "queries"
+        [ test "setValue function works" <| \_ ->
+            Expect.equal (Slider.value (Slider.setValue 75 (Slider.init { value = 50 }))) 75
+        ]
+
+
+sampleViewCfg : Slider.ViewConfig String
+sampleViewCfg =
+    { toMsg = \_ -> "msg"
+    , track = \attrs -> Html.div attrs []
+    , thumb = \state attrs -> Html.div attrs []
+    }
+
+
+viewTests : Test
+viewTests =
+    describe "view"
+        [ test "view renders" <| \_ ->
+            let
+                _ = Slider.view sampleConfig sampleViewCfg (Slider.init { value = 50 })
+            in
+            Expect.pass
+        , test "view with valueText renders" <| \_ ->
+            let
+                config = { sampleConfig | valueText = Just (\v -> String.fromFloat v ++ "%") }
+                _ = Slider.view config sampleViewCfg (Slider.init { value = 50 })
+            in
+            Expect.pass
+        ]
+
+
+simpleTests : Test
+simpleTests =
+    describe "simple"
+        [ test "simple renders static (no toMsg)" <| \_ ->
+            let
+                state = Slider.init { value = 50 }
+                _ = Slider.simple "test-slider" "Volume" [] state
+            in
+            Expect.pass
+        , test "simple renders with onMsg" <| \_ ->
+            let
+                state = Slider.init { value = 50 }
+                _ = Slider.simple "test-slider" "Volume"
+                        [ Slider.simpleOnMsg identity
+                        ]
+                        state
+            in
+            Expect.pass
+        , test "simple with attributes" <| \_ ->
+            let
+                state = Slider.init { value = 50 }
+                _ = Slider.simple "test-slider" "Volume"
+                        [ Slider.simpleMin 0
+                        , Slider.simpleMax 100
+                        , Slider.simpleStep 1
+                        , Slider.simpleLargeStep 10
+                        , Slider.simpleOnMsg identity
+                        ]
+                        state
+            in
+            Expect.pass
+        ]

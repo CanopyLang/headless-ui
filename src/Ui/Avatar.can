@@ -1,0 +1,155 @@
+module Ui.Avatar exposing
+    ( view
+    , SimpleAttribute
+    , simple
+    , simpleSrc, simpleFallback, simpleHtmlAttributes
+    )
+
+{-| Accessible avatar component with image and fallback support.
+
+Renders a user avatar as either an `<img>` element when a source URL
+is available, or a caller-provided fallback (e.g., initials, icon)
+when no image exists. Both variants carry the correct ARIA attributes
+so screen readers announce the avatar with its alt text.
+
+# View
+@docs view
+-}
+
+import Html
+import Html.Attributes as Attr
+
+
+-- VIEW
+
+
+{-| Render an accessible avatar element.
+
+  - `src` -- optional image URL; when `Nothing`, the fallback is shown
+  - `alt` -- accessible description of the avatar (e.g., the user's
+    name)
+  - `fallback` -- HTML to display when no image is available (typically
+    initials or a placeholder icon)
+
+The second argument is a list of additional HTML attributes applied to
+the outer `span` container.
+
+    Ui.Avatar.view
+        { src = Just "/avatars/jane.jpg"
+        , alt = "Jane Doe"
+        , fallback = Html.text "JD"
+        }
+        [ Attr.class "avatar-sm" ]
+-}
+view : { src : Maybe String, alt : String, fallback : Html.Html msg } -> List (Html.Attribute msg) -> Html.Html msg
+view config attrs =
+    let
+        content =
+            case config.src of
+                Just url ->
+                    Html.img
+                        [ Attr.src url
+                        , Attr.alt config.alt
+                        , Attr.attribute "role" "img"
+                        ]
+                        []
+
+                Nothing ->
+                    Html.span
+                        [ Attr.attribute "role" "img"
+                        , Attr.attribute "aria-label" config.alt
+                        ]
+                        [ config.fallback ]
+    in
+    Html.span attrs [ content ]
+
+
+
+-- SIMPLE BUILDER API
+
+
+{-| Opaque attribute type for the builder-style `simple` API. -}
+type SimpleAttribute msg
+    = SimpleAttribute (AvatarBuilder msg -> AvatarBuilder msg)
+
+
+{-| Builder record holding all configuration for a simple avatar. -}
+type alias AvatarBuilder msg =
+    { name : String
+    , src : Maybe String
+    , fallback : Maybe (Html.Html msg)
+    , htmlAttributes : List (Html.Attribute msg)
+    }
+
+
+defaultAvatarBuilder : String -> AvatarBuilder msg
+defaultAvatarBuilder name =
+    { name = name
+    , src = Nothing
+    , fallback = Nothing
+    , htmlAttributes = []
+    }
+
+
+{-| Render an avatar using the builder API.
+
+The first argument is the person's name, used as alt text and to generate
+an initials fallback by default.
+
+    Ui.Avatar.simple "Jane Doe"
+        [ Ui.Avatar.simpleSrc "/avatars/jane.jpg" ]
+-}
+simple : String -> List (SimpleAttribute msg) -> Html.Html msg
+simple name attrs =
+    let
+        builder =
+            List.foldl applySimpleAttr (defaultAvatarBuilder name) attrs
+
+        fallback =
+            Maybe.withDefault (Html.text (initials name)) builder.fallback
+    in
+    view
+        { src = builder.src
+        , alt = builder.name
+        , fallback = fallback
+        }
+        builder.htmlAttributes
+
+
+applySimpleAttr : SimpleAttribute msg -> AvatarBuilder msg -> AvatarBuilder msg
+applySimpleAttr (SimpleAttribute f) builder =
+    f builder
+
+
+{-| Extract up to two initials from a full name.
+
+    initials "Jane Doe" == "JD"
+    initials "Alice" == "A"
+    initials "" == ""
+-}
+initials : String -> String
+initials name =
+    name
+        |> String.words
+        |> List.filterMap (String.uncons >> Maybe.map (Tuple.first >> String.fromChar))
+        |> List.take 2
+        |> String.join ""
+        |> String.toUpper
+
+
+{-| Set the image source URL. -}
+simpleSrc : String -> SimpleAttribute msg
+simpleSrc url =
+    SimpleAttribute (\b -> { b | src = Just url })
+
+
+{-| Set a custom fallback element instead of auto-generated initials. -}
+simpleFallback : Html.Html msg -> SimpleAttribute msg
+simpleFallback fb =
+    SimpleAttribute (\b -> { b | fallback = Just fb })
+
+
+{-| Add raw HTML attributes in the simple API. -}
+simpleHtmlAttributes : List (Html.Attribute msg) -> SimpleAttribute msg
+simpleHtmlAttributes htmlAttrs =
+    SimpleAttribute (\b -> { b | htmlAttributes = b.htmlAttributes ++ htmlAttrs })

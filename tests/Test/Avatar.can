@@ -1,0 +1,84 @@
+module Test.Avatar exposing (main)
+
+import Ui.Avatar as Avatar
+import Html
+import Test exposing (Test, describe, test)
+import Expect
+
+
+main : Test
+main =
+    describe "Ui.Avatar"
+        [ viewTests
+        , simpleTests
+        ]
+
+
+viewTests : Test
+viewTests =
+    describe "view"
+        [ test "avatar with image renders" <| \_ ->
+            let
+                _ = Avatar.view
+                        { src = Just "/avatars/jane.jpg"
+                        , alt = "Jane Doe"
+                        , fallback = Html.text "JD"
+                        }
+                        []
+            in
+            Expect.pass
+        , test "avatar with fallback renders" <| \_ ->
+            let
+                _ = Avatar.view
+                        { src = Nothing
+                        , alt = "Jane Doe"
+                        , fallback = Html.text "JD"
+                        }
+                        []
+            in
+            Expect.pass
+        , test "avatar with empty alt renders" <| \_ ->
+            let
+                _ = Avatar.view
+                        { src = Just "/avatars/unknown.jpg"
+                        , alt = ""
+                        , fallback = Html.text "?"
+                        }
+                        []
+            in
+            Expect.pass
+        ]
+
+
+simpleTests : Test
+simpleTests =
+    describe "simple"
+        [ test "simple renders with name and auto initials" <| \_ ->
+            let
+                _ = Avatar.simple "Jane Doe" []
+            in
+            Expect.pass
+        , test "simple with src renders image" <| \_ ->
+            let
+                _ = Avatar.simple "Jane Doe" [ Avatar.simpleSrc "/avatars/jane.jpg" ]
+            in
+            Expect.pass
+        , test "simple with custom fallback" <| \_ ->
+            let
+                _ = Avatar.simple "Jane Doe" [ Avatar.simpleFallback (Html.text "JD") ]
+            in
+            Expect.pass
+        , test "simple with src and fallback" <| \_ ->
+            let
+                _ = Avatar.simple "Jane Doe"
+                        [ Avatar.simpleSrc "/avatars/jane.jpg"
+                        , Avatar.simpleFallback (Html.text "JD")
+                        ]
+            in
+            Expect.pass
+        , test "simple with single name" <| \_ ->
+            let
+                _ = Avatar.simple "Alice" []
+            in
+            Expect.pass
+        ]

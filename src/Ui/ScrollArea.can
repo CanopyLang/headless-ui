@@ -1,0 +1,288 @@
+module Ui.ScrollArea exposing
+    ( ScrollbarVisibility(..)
+    , Orientation(..)
+    , Config, ViewConfig
+    , view
+    , SimpleAttribute
+    , simple
+    , simpleOrientation, simpleScrollbarVisibility
+    , simpleContent
+    , simpleRenderViewport, simpleRenderScrollbar
+    , simpleHtmlAttributes
+    )
+
+{-| Stateless accessible scroll area implementing a custom scrollbar
+container pattern.
+
+Provides the correct ARIA structure and data attributes for styling
+scrollable regions. Scroll state is managed by the browser; this module
+only supplies the semantic markup so assistive technologies can
+identify the scrollable viewport and scrollbar controls.
+
+# Types
+@docs ScrollbarVisibility, Orientation
+
+# Configuration
+@docs Config, ViewConfig
+
+# View
+@docs view
+-}
+
+import Html
+import Html.Attributes as Attr
+import Ui.Internal.Id as Id
+
+
+-- TYPES
+
+
+{-| Controls when the scrollbar is visible.
+
+  - `Auto` -- scrollbar appears only when content overflows
+  - `Always` -- scrollbar is always visible
+  - `Hover` -- scrollbar appears on hover
+  - `Scroll` -- scrollbar appears while actively scrolling
+-}
+type ScrollbarVisibility
+    = Auto
+    | Always
+    | Hover
+    | Scroll
+
+
+{-| The scrollable axis or axes.
+
+  - `Vertical` -- scroll vertically only
+  - `Horizontal` -- scroll horizontally only
+  - `Both` -- scroll in both directions
+-}
+type Orientation
+    = Vertical
+    | Horizontal
+    | Both
+
+
+{-| Component configuration.
+
+  - `id` -- unique identifier for the scroll area
+  - `orientation` -- which axes are scrollable
+  - `scrollbarVisibility` -- when the scrollbar is shown
+-}
+type alias Config =
+    { id : String
+    , orientation : Orientation
+    , scrollbarVisibility : ScrollbarVisibility
+    }
+
+
+{-| Rendering configuration.
+
+  - `viewport` -- render function for the scrollable viewport region;
+    receives ARIA attributes and child content
+  - `scrollbar` -- render function for the scrollbar track; receives
+    ARIA attributes
+-}
+type alias ViewConfig msg =
+    { viewport :
+        List (Html.Attribute msg)
+        -> List (Html.Html msg)
+        -> Html.Html msg
+    , scrollbar :
+        List (Html.Attribute msg)
+        -> Html.Html msg
+    }
+
+
+-- VIEW
+
+
+{-| Render an accessible scroll area with viewport and scrollbar elements.
+
+The outer container carries the component `id` and data attributes for
+CSS-based visibility and orientation styling. The viewport receives
+`role="region"` and keyboard focus so users can scroll with the
+keyboard. The scrollbar carries `role="scrollbar"` and the correct
+`aria-controls` pointing back to the viewport. -}
+view : Config -> ViewConfig msg -> List (Html.Html msg) -> Html.Html msg
+view config viewCfg children =
+    let
+        viewportId =
+            Id.build config.id "viewport"
+
+        scrollbarOrientation =
+            primaryOrientation config.orientation
+
+        overflowStyle =
+            case config.scrollbarVisibility of
+                Always ->
+                    "scroll"
+
+                _ ->
+                    "auto"
+
+        viewportAttrs =
+            [ Attr.id viewportId
+            , Attr.style "overflow" overflowStyle
+            , Attr.tabindex 0
+            , Attr.attribute "role" "region"
+            , Attr.attribute "aria-label" "Scrollable content"
+            , Attr.attribute "data-orientation" (orientationStr config.orientation)
+            ]
+
+        scrollbarAttrs =
+            [ Attr.attribute "role" "scrollbar"
+            , Attr.attribute "aria-orientation" (orientationStr scrollbarOrientation)
+            , Attr.attribute "data-orientation" (orientationStr scrollbarOrientation)
+            , Attr.attribute "aria-controls" viewportId
+            , Attr.attribute "aria-valuenow" "0"
+            ]
+
+        containerAttrs =
+            [ Attr.id config.id
+            , Attr.attribute "data-orientation" (orientationStr config.orientation)
+            , Attr.attribute "data-scrollbar-visibility" (visibilityStr config.scrollbarVisibility)
+            ]
+    in
+    Html.div containerAttrs
+        [ viewCfg.viewport viewportAttrs children
+        , viewCfg.scrollbar scrollbarAttrs
+        ]
+
+
+-- HELPERS
+
+
+{-| Extract the primary orientation for the scrollbar. When `Both` axes
+are scrollable the scrollbar defaults to `Vertical`. -}
+primaryOrientation : Orientation -> Orientation
+primaryOrientation orientation =
+    case orientation of
+        Both ->
+            Vertical
+
+        other ->
+            other
+
+
+orientationStr : Orientation -> String
+orientationStr orientation =
+    case orientation of
+        Vertical ->
+            "vertical"
+
+        Horizontal ->
+            "horizontal"
+
+        Both ->
+            "both"
+
+
+visibilityStr : ScrollbarVisibility -> String
+visibilityStr visibility =
+    case visibility of
+        Auto ->
+            "auto"
+
+        Always ->
+            "always"
+
+        Hover ->
+            "hover"
+
+        Scroll ->
+            "scroll"
+
+
+-- BUILDER API
+
+
+{-| Opaque attribute for configuring the simple scroll area builder. -}
+type SimpleAttribute msg
+    = SimpleAttribute (ScrollAreaBuilder msg -> ScrollAreaBuilder msg)
+
+
+{-| Builder record holding all configuration for `simple`. -}
+type alias ScrollAreaBuilder msg =
+    { id : String
+    , orientation : Orientation
+    , scrollbarVisibility : ScrollbarVisibility
+    , content : List (Html.Html msg)
+    , renderViewport : Maybe (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg)
+    , renderScrollbar : Maybe (List (Html.Attribute msg) -> Html.Html msg)
+    , htmlAttributes : List (Html.Attribute msg)
+    }
+
+
+{-| Render a scroll area with sensible defaults. This is a stateless
+component so no `toMsg` is needed. -}
+simple : String -> List (SimpleAttribute msg) -> Html.Html msg
+simple id attrs =
+    let
+        defaultBuilder =
+            { id = id
+            , orientation = Vertical
+            , scrollbarVisibility = Auto
+            , content = []
+            , renderViewport = Nothing
+            , renderScrollbar = Nothing
+            , htmlAttributes = []
+            }
+
+        builder =
+            List.foldl (\(SimpleAttribute fn) b -> fn b) defaultBuilder attrs
+
+        viewportRenderer =
+            Maybe.withDefault (\a c -> Html.div a c) builder.renderViewport
+
+        scrollbarRenderer =
+            Maybe.withDefault (\a -> Html.div a []) builder.renderScrollbar
+
+        config =
+            { id = builder.id
+            , orientation = builder.orientation
+            , scrollbarVisibility = builder.scrollbarVisibility
+            }
+
+        viewCfg =
+            { viewport = viewportRenderer
+            , scrollbar = scrollbarRenderer
+            }
+    in
+    view config viewCfg builder.content
+
+
+{-| Set the scroll orientation. -}
+simpleOrientation : Orientation -> SimpleAttribute msg
+simpleOrientation o =
+    SimpleAttribute (\b -> { b | orientation = o })
+
+
+{-| Set the scrollbar visibility mode. -}
+simpleScrollbarVisibility : ScrollbarVisibility -> SimpleAttribute msg
+simpleScrollbarVisibility v =
+    SimpleAttribute (\b -> { b | scrollbarVisibility = v })
+
+
+{-| Set the scrollable content. -}
+simpleContent : List (Html.Html msg) -> SimpleAttribute msg
+simpleContent c =
+    SimpleAttribute (\b -> { b | content = c })
+
+
+{-| Override the viewport renderer. -}
+simpleRenderViewport : (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderViewport fn =
+    SimpleAttribute (\b -> { b | renderViewport = Just fn })
+
+
+{-| Override the scrollbar renderer. -}
+simpleRenderScrollbar : (List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderScrollbar fn =
+    SimpleAttribute (\b -> { b | renderScrollbar = Just fn })
+
+
+{-| Add extra HTML attributes to the root element. -}
+simpleHtmlAttributes : List (Html.Attribute msg) -> SimpleAttribute msg
+simpleHtmlAttributes a =
+    SimpleAttribute (\b -> { b | htmlAttributes = b.htmlAttributes ++ a })

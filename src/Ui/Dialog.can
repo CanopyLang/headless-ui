@@ -3,6 +3,14 @@ module Ui.Dialog exposing
     , Config, ViewConfig
     , init, update, view
     , open, close, isOpen
+    , SimpleAttribute
+    , simple
+    , simpleTitle, simpleDescription, simpleContent, simpleTriggerLabel
+    , simpleModal, simpleNonModal, simpleCloseOnOverlay, simpleNoCloseOnEscape
+    , simpleShowCloseButton
+    , simpleOnMsg
+    , simpleRenderTrigger, simpleRenderContent
+    , simpleHtmlAttributes
     )
 
 {-| Accessible modal and non-modal dialog implementing the WAI-ARIA
@@ -31,6 +39,7 @@ import Html.Events as Events
 import Json.Decode as Decode
 import Ui.Internal.Id as Id
 import Ui.Internal.Keys as Keys
+import Ui.Internal.KeyHandler as KeyHandler
 
 
 -- TYPES
@@ -166,7 +175,7 @@ view viewCfg (State state) =
         triggerAttrs =
             [ Events.onClick (viewCfg.toMsg Open)
             , Attr.attribute "aria-haspopup" "dialog"
-            , Attr.attribute "aria-expanded" (boolStr state.isOpen)
+            , Attr.attribute "aria-expanded" (KeyHandler.boolStr state.isOpen)
             , Attr.attribute "aria-controls" (Id.content state.config.id)
             , Attr.id (Id.trigger state.config.id)
             ]
@@ -194,7 +203,7 @@ viewOpenDialog viewCfg state =
 
         dialogAttrs =
             [ Attr.attribute "role" "dialog"
-            , Attr.attribute "aria-modal" (boolStr state.config.modal)
+            , Attr.attribute "aria-modal" (KeyHandler.boolStr state.config.modal)
             , Attr.attribute "aria-labelledby" (Id.title state.config.id)
             , Attr.id (Id.content state.config.id)
             , onEscapeKey viewCfg state
@@ -218,25 +227,6 @@ viewOpenDialog viewCfg state =
             [ Events.onClick (viewCfg.toMsg Close)
             , Attr.attribute "aria-label" "Close"
             ]
-
-        titleHtml =
-            viewCfg.title titleAttrs
-
-        descriptionHtml =
-            case viewCfg.description of
-                Just descFn ->
-                    descFn descriptionAttrs
-
-                Nothing ->
-                    Html.text ""
-
-        closeHtml =
-            case viewCfg.closeButton of
-                Just closeFn ->
-                    closeFn closeAttrs
-
-                Nothing ->
-                    Html.text ""
 
         contentAttrs =
             dialogAttrs ++ descAttrs
@@ -266,20 +256,222 @@ viewOverlay viewCfg state =
 onEscapeKey : ViewConfig msg -> StateRecord -> Html.Attribute msg
 onEscapeKey viewCfg state =
     if state.config.closeOnEscape then
-        Events.preventDefaultOn "keydown"
-            (Decode.field "keyCode" Decode.int
-                |> Decode.andThen
-                    (\keyCode ->
-                        if keyCode == Keys.escape then
-                            Decode.succeed ( viewCfg.toMsg EscapePressed, True )
-                        else
-                            Decode.fail "Not escape"
-                    )
-            )
+        KeyHandler.preventDefaultOnKeyDown viewCfg.toMsg
+            [ ( Keys.escape, EscapePressed ) ]
     else
         Attr.class ""
 
 
-boolStr : Bool -> String
-boolStr val =
-    if val then "true" else "false"
+-- BUILDER API
+
+
+{-| Opaque attribute for configuring the simple dialog builder. -}
+type SimpleAttribute msg
+    = SimpleAttribute (DialogBuilder msg -> DialogBuilder msg)
+
+
+{-| Builder record holding all configuration for `simple`. -}
+type alias DialogBuilder msg =
+    { id : String
+    , title : String
+    , description : Maybe String
+    , content : Maybe (Html.Html msg)
+    , triggerLabel : String
+    , modal : Bool
+    , closeOnOverlayClick : Bool
+    , closeOnEscape : Bool
+    , showCloseButton : Bool
+    , toMsg : Maybe (Msg -> msg)
+    , renderTrigger : Maybe (List (Html.Attribute msg) -> Html.Html msg)
+    , renderOverlay : Maybe (List (Html.Attribute msg) -> Html.Html msg)
+    , renderContent : Maybe (List (Html.Attribute msg) -> Html.Html msg)
+    , renderTitle : Maybe (List (Html.Attribute msg) -> Html.Html msg)
+    , renderDescription : Maybe (List (Html.Attribute msg) -> Html.Html msg)
+    , renderCloseButton : Maybe (List (Html.Attribute msg) -> Html.Html msg)
+    , htmlAttributes : List (Html.Attribute msg)
+    }
+
+
+{-| Render a dialog with sensible defaults. When a `simpleOnMsg` is
+provided the full interactive `view` is used; otherwise only a static
+trigger button is rendered. -}
+simple : String -> List (SimpleAttribute msg) -> State -> Html.Html msg
+simple id attrs state =
+    let
+        defaultBuilder =
+            { id = id
+            , title = ""
+            , description = Nothing
+            , content = Nothing
+            , triggerLabel = "Open"
+            , modal = True
+            , closeOnOverlayClick = False
+            , closeOnEscape = True
+            , showCloseButton = False
+            , toMsg = Nothing
+            , renderTrigger = Nothing
+            , renderOverlay = Nothing
+            , renderContent = Nothing
+            , renderTitle = Nothing
+            , renderDescription = Nothing
+            , renderCloseButton = Nothing
+            , htmlAttributes = []
+            }
+
+        builder =
+            List.foldl (\(SimpleAttribute fn) b -> fn b) defaultBuilder attrs
+
+        triggerRenderer =
+            Maybe.withDefault (\a -> Html.button a [ Html.text builder.triggerLabel ]) builder.renderTrigger
+    in
+    case builder.toMsg of
+        Just wrap ->
+            let
+                overlayFn =
+                    case builder.renderOverlay of
+                        Just fn ->
+                            Just fn
+
+                        Nothing ->
+                            if builder.modal then
+                                Just (\a -> Html.div a [])
+                            else
+                                Nothing
+
+                descriptionFn =
+                    case builder.description of
+                        Just desc ->
+                            Just (Maybe.withDefault (\a -> Html.p a [ Html.text desc ]) builder.renderDescription)
+
+                        Nothing ->
+                            Nothing
+
+                closeFn =
+                    if builder.showCloseButton then
+                        Just (Maybe.withDefault (\a -> Html.button a [ Html.text "Close" ]) builder.renderCloseButton)
+                    else
+                        Nothing
+
+                titleRenderer =
+                    Maybe.withDefault (\a -> Html.h2 a [ Html.text builder.title ]) builder.renderTitle
+
+                contentRenderer =
+                    Maybe.withDefault
+                        (\a ->
+                            Html.div a
+                                [ titleRenderer [ Attr.id (Id.title builder.id) ]
+                                , case descriptionFn of
+                                    Just dFn ->
+                                        dFn [ Attr.id (Id.description builder.id) ]
+
+                                    Nothing ->
+                                        Html.text ""
+                                , Maybe.withDefault (Html.text "") builder.content
+                                , case closeFn of
+                                    Just cFn ->
+                                        cFn [ Events.onClick (wrap Close), Attr.attribute "aria-label" "Close" ]
+
+                                    Nothing ->
+                                        Html.text ""
+                                ]
+                        )
+                        builder.renderContent
+
+                viewCfg =
+                    { toMsg = wrap
+                    , trigger = triggerRenderer
+                    , overlay = overlayFn
+                    , content = contentRenderer
+                    , title = titleRenderer
+                    , description = descriptionFn
+                    , closeButton = closeFn
+                    }
+            in
+            view viewCfg state
+
+        Nothing ->
+            Html.div builder.htmlAttributes
+                [ triggerRenderer
+                    [ Attr.attribute "aria-haspopup" "dialog"
+                    , Attr.attribute "aria-expanded" "false"
+                    , Attr.id (Id.trigger builder.id)
+                    ]
+                ]
+
+
+{-| Set the dialog title text. -}
+simpleTitle : String -> SimpleAttribute msg
+simpleTitle t =
+    SimpleAttribute (\b -> { b | title = t })
+
+
+{-| Set an optional description. -}
+simpleDescription : String -> SimpleAttribute msg
+simpleDescription d =
+    SimpleAttribute (\b -> { b | description = Just d })
+
+
+{-| Set the dialog body content. -}
+simpleContent : Html.Html msg -> SimpleAttribute msg
+simpleContent c =
+    SimpleAttribute (\b -> { b | content = Just c })
+
+
+{-| Set the trigger button label. -}
+simpleTriggerLabel : String -> SimpleAttribute msg
+simpleTriggerLabel l =
+    SimpleAttribute (\b -> { b | triggerLabel = l })
+
+
+{-| Make the dialog modal. -}
+simpleModal : SimpleAttribute msg
+simpleModal =
+    SimpleAttribute (\b -> { b | modal = True })
+
+
+{-| Make the dialog non-modal. -}
+simpleNonModal : SimpleAttribute msg
+simpleNonModal =
+    SimpleAttribute (\b -> { b | modal = False })
+
+
+{-| Enable closing on overlay click. -}
+simpleCloseOnOverlay : SimpleAttribute msg
+simpleCloseOnOverlay =
+    SimpleAttribute (\b -> { b | closeOnOverlayClick = True })
+
+
+{-| Disable closing on Escape key. -}
+simpleNoCloseOnEscape : SimpleAttribute msg
+simpleNoCloseOnEscape =
+    SimpleAttribute (\b -> { b | closeOnEscape = False })
+
+
+{-| Show a close button in the dialog. -}
+simpleShowCloseButton : SimpleAttribute msg
+simpleShowCloseButton =
+    SimpleAttribute (\b -> { b | showCloseButton = True })
+
+
+{-| Provide a message wrapper to enable interactive behaviour. -}
+simpleOnMsg : (Msg -> msg) -> SimpleAttribute msg
+simpleOnMsg wrap =
+    SimpleAttribute (\b -> { b | toMsg = Just wrap })
+
+
+{-| Override the trigger renderer. -}
+simpleRenderTrigger : (List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderTrigger fn =
+    SimpleAttribute (\b -> { b | renderTrigger = Just fn })
+
+
+{-| Override the content renderer. -}
+simpleRenderContent : (List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderContent fn =
+    SimpleAttribute (\b -> { b | renderContent = Just fn })
+
+
+{-| Add extra HTML attributes to the root element. -}
+simpleHtmlAttributes : List (Html.Attribute msg) -> SimpleAttribute msg
+simpleHtmlAttributes a =
+    SimpleAttribute (\b -> { b | htmlAttributes = b.htmlAttributes ++ a })

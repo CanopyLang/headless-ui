@@ -1,0 +1,99 @@
+module Ui.Label exposing
+    ( view
+    , SimpleAttribute
+    , simple
+    , simpleHtmlAttributes
+    )
+
+{-| Accessible form label that associates descriptive text with a form
+control via the `for` attribute.
+
+Wraps the native `<label>` element, ensuring the `for` attribute is
+always present so assistive technologies can programmatically link the
+label to its corresponding input. The caller supplies children for the
+label text and optional extra attributes for styling.
+
+# View
+@docs view
+-}
+
+import Html
+import Html.Attributes as Attr
+
+
+-- VIEW
+
+
+{-| Render an accessible label element.
+
+  - `for` -- the `id` of the form control this label describes
+
+The second argument is a list of additional HTML attributes. The third
+is the label content (typically text, but may include icons or other
+inline elements).
+
+    Ui.Label.view
+        { for = "email-input" }
+        []
+        [ Html.text "Email address" ]
+-}
+view : { for : String } -> List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg
+view config attrs children =
+    Html.label
+        ([ Attr.for config.for ] ++ attrs)
+        children
+
+
+
+-- SIMPLE BUILDER API
+
+
+{-| Opaque attribute type for the builder-style `simple` API. -}
+type SimpleAttribute msg
+    = SimpleAttribute (LabelBuilder msg -> LabelBuilder msg)
+
+
+{-| Builder record holding all configuration for a simple label. -}
+type alias LabelBuilder msg =
+    { text : String
+    , for : String
+    , htmlAttributes : List (Html.Attribute msg)
+    }
+
+
+defaultLabelBuilder : String -> String -> LabelBuilder msg
+defaultLabelBuilder text forId =
+    { text = text
+    , for = forId
+    , htmlAttributes = []
+    }
+
+
+{-| Render a label using the builder API.
+
+The first argument is the label text. The second is the ID of the form
+control this label describes.
+
+    Ui.Label.simple "Email address" "email-input" []
+-}
+simple : String -> String -> List (SimpleAttribute msg) -> Html.Html msg
+simple text forId attrs =
+    let
+        builder =
+            List.foldl applySimpleAttr (defaultLabelBuilder text forId) attrs
+    in
+    view
+        { for = builder.for }
+        builder.htmlAttributes
+        [ Html.text builder.text ]
+
+
+applySimpleAttr : SimpleAttribute msg -> LabelBuilder msg -> LabelBuilder msg
+applySimpleAttr (SimpleAttribute f) builder =
+    f builder
+
+
+{-| Add raw HTML attributes in the simple API. -}
+simpleHtmlAttributes : List (Html.Attribute msg) -> SimpleAttribute msg
+simpleHtmlAttributes htmlAttrs =
+    SimpleAttribute (\b -> { b | htmlAttributes = b.htmlAttributes ++ htmlAttrs })

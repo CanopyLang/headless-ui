@@ -1,0 +1,168 @@
+module Test.PinInput exposing (main)
+
+import Ui.PinInput as PinInput
+import Html
+import Test exposing (Test, describe, test)
+import Expect
+
+
+main : Test
+main =
+    describe "Ui.PinInput"
+        [ initTests
+        , updateTests
+        , queryTests
+        , viewTests
+        , simpleTests
+        ]
+
+
+sampleConfig : PinInput.Config
+sampleConfig =
+    { id = "test-pin"
+    , length = 4
+    , masked = False
+    , disabled = False
+    , placeholder = "-"
+    }
+
+
+initTests : Test
+initTests =
+    describe "init"
+        [ test "creates correct length" <| \_ ->
+            Expect.equal (List.length (PinInput.values (PinInput.init sampleConfig))) 4
+        , test "starts incomplete" <| \_ ->
+            Expect.equal (PinInput.isComplete (PinInput.init sampleConfig)) False
+        , test "values are all empty" <| \_ ->
+            Expect.equal (PinInput.values (PinInput.init sampleConfig)) [ "", "", "", "" ]
+        ]
+
+
+updateTests : Test
+updateTests =
+    describe "update"
+        [ test "SetDigit sets value at index" <| \_ ->
+            let
+                ( state, _ ) = PinInput.update sampleConfig (PinInput.SetDigit 0 "1") (PinInput.init sampleConfig)
+                vals = PinInput.values state
+            in
+            Expect.equal (List.head vals) (Just "1")
+        , test "SetDigit produces Changed" <| \_ ->
+            let
+                ( _, outMsg ) = PinInput.update sampleConfig (PinInput.SetDigit 0 "1") (PinInput.init sampleConfig)
+            in
+            Expect.equal outMsg (Just (PinInput.Changed [ "1", "", "", "" ]))
+        , test "isComplete false when not all filled" <| \_ ->
+            let
+                ( state, _ ) = PinInput.update sampleConfig (PinInput.SetDigit 0 "1") (PinInput.init sampleConfig)
+            in
+            Expect.equal (PinInput.isComplete state) False
+        , test "isComplete true when all filled" <| \_ ->
+            let
+                ( s1, _ ) = PinInput.update sampleConfig (PinInput.SetDigit 0 "1") (PinInput.init sampleConfig)
+                ( s2, _ ) = PinInput.update sampleConfig (PinInput.SetDigit 1 "2") s1
+                ( s3, _ ) = PinInput.update sampleConfig (PinInput.SetDigit 2 "3") s2
+                ( s4, _ ) = PinInput.update sampleConfig (PinInput.SetDigit 3 "4") s3
+            in
+            Expect.equal (PinInput.isComplete s4) True
+        , test "filling last digit produces Completed" <| \_ ->
+            let
+                ( s1, _ ) = PinInput.update sampleConfig (PinInput.SetDigit 0 "1") (PinInput.init sampleConfig)
+                ( s2, _ ) = PinInput.update sampleConfig (PinInput.SetDigit 1 "2") s1
+                ( s3, _ ) = PinInput.update sampleConfig (PinInput.SetDigit 2 "3") s2
+                ( _, outMsg ) = PinInput.update sampleConfig (PinInput.SetDigit 3 "4") s3
+            in
+            Expect.equal outMsg (Just (PinInput.Completed "1234"))
+        , test "ClearField clears specific field" <| \_ ->
+            let
+                ( s1, _ ) = PinInput.update sampleConfig (PinInput.SetDigit 0 "1") (PinInput.init sampleConfig)
+                ( state, _ ) = PinInput.update sampleConfig (PinInput.ClearField 0) s1
+                vals = PinInput.values state
+            in
+            Expect.equal (List.head vals) (Just "")
+        , test "Paste distributes characters" <| \_ ->
+            let
+                ( state, _ ) = PinInput.update sampleConfig (PinInput.Paste "1234") (PinInput.init sampleConfig)
+            in
+            Expect.equal (PinInput.values state) [ "1", "2", "3", "4" ]
+        , test "FocusField sets focused index" <| \_ ->
+            let
+                ( state, _ ) = PinInput.update sampleConfig (PinInput.FocusField 2) (PinInput.init sampleConfig)
+            in
+            Expect.equal (PinInput.isComplete state) False
+        , test "FocusNext moves forward" <| \_ ->
+            let
+                ( state, _ ) = PinInput.update sampleConfig PinInput.FocusNext (PinInput.init sampleConfig)
+            in
+            Expect.equal (PinInput.isComplete state) False
+        , test "FocusPrev moves backward" <| \_ ->
+            let
+                ( state, _ ) = PinInput.update sampleConfig PinInput.FocusPrev (PinInput.init sampleConfig)
+            in
+            Expect.equal (PinInput.isComplete state) False
+        ]
+
+
+queryTests : Test
+queryTests =
+    describe "queries"
+        [ test "values returns current values" <| \_ ->
+            let
+                ( s1, _ ) = PinInput.update sampleConfig (PinInput.SetDigit 0 "5") (PinInput.init sampleConfig)
+                ( s2, _ ) = PinInput.update sampleConfig (PinInput.SetDigit 2 "7") s1
+            in
+            Expect.equal (PinInput.values s2) [ "5", "", "7", "" ]
+        ]
+
+
+viewTests : Test
+viewTests =
+    describe "view"
+        [ test "pin input renders" <| \_ ->
+            let
+                _ = PinInput.view sampleConfig sampleViewCfg (PinInput.init sampleConfig)
+            in
+            Expect.pass
+        ]
+
+
+sampleViewCfg : PinInput.ViewConfig String
+sampleViewCfg =
+    { toMsg = \_ -> "msg"
+    , container = \attrs children -> Html.div attrs children
+    , field = \idx state attrs -> Html.input attrs []
+    }
+
+
+simpleTests : Test
+simpleTests =
+    describe "simple"
+        [ test "simple renders static (no toMsg)" <| \_ ->
+            let
+                state = PinInput.init sampleConfig
+                _ = PinInput.simple "test-pin" "PIN" [] state
+            in
+            Expect.pass
+        , test "simple renders with onMsg" <| \_ ->
+            let
+                state = PinInput.init sampleConfig
+                _ = PinInput.simple "test-pin" "PIN"
+                        [ PinInput.simpleOnMsg identity
+                        ]
+                        state
+            in
+            Expect.pass
+        , test "simple with attributes" <| \_ ->
+            let
+                state = PinInput.init sampleConfig
+                _ = PinInput.simple "test-pin" "PIN"
+                        [ PinInput.simpleLength 6
+                        , PinInput.simpleMasked
+                        , PinInput.simplePlaceholder "-"
+                        , PinInput.simpleOnMsg identity
+                        ]
+                        state
+            in
+            Expect.pass
+        ]

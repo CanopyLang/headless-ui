@@ -1,0 +1,140 @@
+module Ui.LiveRegion exposing
+    ( Politeness(..)
+    , view
+    , SimpleAttribute
+    , simple
+    , simpleAssertive, simpleNonAtomic
+    )
+
+{-| ARIA live region for announcing dynamic content changes to screen
+readers.
+
+Live regions allow assistive technologies to detect and announce content
+updates without requiring the user to navigate to the changed element.
+The `Politeness` level controls whether announcements interrupt the
+current speech (`Assertive`) or wait for a natural pause (`Polite`).
+
+# Types
+@docs Politeness
+
+# View
+@docs view
+-}
+
+import Html
+import Html.Attributes as Attr
+import Ui.Internal.KeyHandler as KeyHandler
+
+
+-- TYPES
+
+
+{-| Controls the urgency of live region announcements.
+
+  - `Polite` -- the update is announced at the next graceful opportunity,
+    without interrupting the current speech. Use this for most status
+    updates.
+  - `Assertive` -- the update is announced immediately, interrupting any
+    current speech. Reserve this for critical alerts like error messages.
+-}
+type Politeness
+    = Polite
+    | Assertive
+
+
+-- VIEW
+
+
+{-| Render an ARIA live region container.
+
+  - `politeness` -- controls whether updates interrupt current speech
+  - `atomic` -- when `True`, the entire region is announced as a whole
+    on any change; when `False`, only the changed nodes are announced
+
+The children of the returned `div` are the live region content. Updates
+to these children trigger screen reader announcements according to the
+configured politeness level.
+
+    Ui.LiveRegion.view
+        { politeness = Polite, atomic = True }
+        [ Html.text statusMessage ]
+-}
+view : { politeness : Politeness, atomic : Bool } -> List (Html.Html msg) -> Html.Html msg
+view config children =
+    Html.div
+        [ Attr.attribute "aria-live" (politenessStr config.politeness)
+        , Attr.attribute "aria-atomic" (KeyHandler.boolStr config.atomic)
+        ]
+        children
+
+
+politenessStr : Politeness -> String
+politenessStr p =
+    case p of
+        Polite ->
+            "polite"
+
+        Assertive ->
+            "assertive"
+
+
+
+-- SIMPLE BUILDER API
+
+
+{-| Opaque attribute type for the builder-style `simple` API. -}
+type SimpleAttribute msg
+    = SimpleAttribute (LiveRegionBuilder msg -> LiveRegionBuilder msg)
+
+
+{-| Builder record holding all configuration for a simple live region. -}
+type alias LiveRegionBuilder msg =
+    { message : String
+    , politeness : Politeness
+    , atomic : Bool
+    }
+
+
+defaultLiveRegionBuilder : String -> LiveRegionBuilder msg
+defaultLiveRegionBuilder message =
+    { message = message
+    , politeness = Polite
+    , atomic = True
+    }
+
+
+{-| Render a live region using the builder API.
+
+The first argument is the message text. Defaults to polite and atomic.
+
+    Ui.LiveRegion.simple "3 results found" []
+
+    Ui.LiveRegion.simple "Error: connection lost"
+        [ Ui.LiveRegion.simpleAssertive ]
+-}
+simple : String -> List (SimpleAttribute msg) -> Html.Html msg
+simple message attrs =
+    let
+        builder =
+            List.foldl applySimpleAttr (defaultLiveRegionBuilder message) attrs
+    in
+    view
+        { politeness = builder.politeness, atomic = builder.atomic }
+        [ Html.text builder.message ]
+
+
+applySimpleAttr : SimpleAttribute msg -> LiveRegionBuilder msg -> LiveRegionBuilder msg
+applySimpleAttr (SimpleAttribute f) builder =
+    f builder
+
+
+{-| Set the politeness level to assertive, interrupting current speech. -}
+simpleAssertive : SimpleAttribute msg
+simpleAssertive =
+    SimpleAttribute (\b -> { b | politeness = Assertive })
+
+
+{-| Set atomic to False, so only changed nodes are announced. -}
+simpleNonAtomic : SimpleAttribute msg
+simpleNonAtomic =
+    SimpleAttribute (\b -> { b | atomic = False })

@@ -1,0 +1,95 @@
+module Test.Attribute exposing (main)
+
+import Ui.Attribute as Attribute
+import Html
+import Html.Attributes as Attr
+import Test exposing (Test, describe, test)
+import Expect
+
+
+main : Test
+main =
+    describe "Ui.Attribute"
+        [ simpleTests
+        , constructorTests
+        , toAttributesTests
+        ]
+
+
+simpleTests : Test
+simpleTests =
+    describe "simple"
+        [ test "simple renders" <| \_ ->
+            let
+                _ = Attribute.simple [] [ Html.text "content" ]
+            in
+            Expect.pass
+        , test "simple with attributes" <| \_ ->
+            let
+                _ = Attribute.simple [ Attribute.simpleDisabled ] [ Html.text "content" ]
+            in
+            Expect.pass
+        ]
+
+
+constructorTests : Test
+constructorTests =
+    describe "constructors"
+        [ test "none creates attribute" <| \_ ->
+            let
+                _ = Attribute.none
+            in
+            Expect.pass
+        , test "disabled creates attribute" <| \_ ->
+            let
+                _ = Attribute.disabled
+            in
+            Expect.pass
+        , test "ariaLabel creates attribute" <| \_ ->
+            let
+                _ = Attribute.ariaLabel "label text"
+            in
+            Expect.pass
+        , test "ariaDescribedBy creates attribute" <| \_ ->
+            let
+                _ = Attribute.ariaDescribedBy "desc-id"
+            in
+            Expect.pass
+        , test "id creates attribute" <| \_ ->
+            let
+                _ = Attribute.id "my-id"
+            in
+            Expect.pass
+        , test "role creates attribute" <| \_ ->
+            let
+                _ = Attribute.role "button"
+            in
+            Expect.pass
+        , test "htmlAttribute wraps an Html.Attribute" <| \_ ->
+            let
+                _ = Attribute.htmlAttribute (Attr.class "custom")
+            in
+            Expect.pass
+        ]
+
+
+toAttributesTests : Test
+toAttributesTests =
+    describe "toAttributes"
+        [ test "toAttributes [none] returns empty list" <| \_ ->
+            Expect.equal (List.length (Attribute.toAttributes [ Attribute.none ])) 0
+        , test "toAttributes [disabled] returns non-empty list" <| \_ ->
+            Expect.equal (List.length (Attribute.toAttributes [ Attribute.disabled ])) 2
+        , test "toAttributes with multiple attrs returns combined list" <| \_ ->
+            let
+                result =
+                    Attribute.toAttributes
+                        [ Attribute.ariaLabel "label"
+                        , Attribute.id "my-id"
+                        , Attribute.role "button"
+                        ]
+            in
+            Expect.equal (List.length result) 3
+        , test "toAttributes [] returns empty list" <| \_ ->
+            Expect.equal (List.length (Attribute.toAttributes [])) 0
+        ]

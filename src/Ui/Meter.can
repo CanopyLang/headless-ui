@@ -1,0 +1,244 @@
+module Ui.Meter exposing
+    ( ViewConfig
+    , view
+    , SimpleAttribute
+    , simple
+    , simpleMin, simpleMax, simpleLow, simpleHigh, simpleOptimum
+    , simpleValueText, simpleHtmlAttributes
+    )
+
+{-| Stateless accessible meter implementing the WAI-ARIA meter pattern.
+
+A meter represents a scalar measurement within a known range, such as
+disk usage or password strength. Unlike a progress bar, a meter does
+not indicate task completion -- it displays a static value relative to
+defined boundaries.
+
+Optional `low`, `high`, and `optimum` thresholds are exposed as
+`data-*` attributes so CSS can style different value regions (e.g.,
+green for optimal, yellow for acceptable, red for critical).
+
+# View
+@docs view, ViewConfig
+-}
+
+import Html
+import Html.Attributes as Attr
+
+
+-- TYPES
+
+
+{-| Configuration for rendering a meter.
+
+  - `id` -- unique identifier for the element
+  - `min` -- minimum value of the meter range
+  - `max` -- maximum value of the meter range
+  - `value` -- current measured value
+  - `low` -- optional threshold below which the value is considered low
+  - `high` -- optional threshold above which the value is considered high
+  - `optimum` -- optional value indicating the ideal measurement
+  - `label` -- accessible label describing what is being measured
+  - `valueText` -- optional human-readable description of the current
+    value (e.g., "75% full")
+  - `content` -- render function that receives the resolved ARIA
+    attributes and produces the visual element
+-}
+type alias ViewConfig msg =
+    { id : String
+    , min : Float
+    , max : Float
+    , value : Float
+    , low : Maybe Float
+    , high : Maybe Float
+    , optimum : Maybe Float
+    , label : String
+    , valueText : Maybe String
+    , content : List (Html.Attribute msg) -> Html.Html msg
+    }
+
+
+-- VIEW
+
+
+{-| Render an accessible meter element.
+
+Builds the correct set of ARIA attributes based on the configuration
+and delegates visual rendering to the `content` function. Optional
+thresholds are exposed as `data-*` attributes for CSS styling.
+
+    Ui.Meter.view
+        { id = "disk-usage"
+        , min = 0
+        , max = 100
+        , value = 73
+        , low = Just 25
+        , high = Just 75
+        , optimum = Just 50
+        , label = "Disk usage"
+        , valueText = Just "73%"
+        , content = \attrs -> Html.div attrs []
+        }
+-}
+view : ViewConfig msg -> Html.Html msg
+view config =
+    let
+        baseAttrs =
+            [ Attr.attribute "role" "meter"
+            , Attr.id config.id
+            , Attr.attribute "aria-valuemin" (String.fromFloat config.min)
+            , Attr.attribute "aria-valuemax" (String.fromFloat config.max)
+            , Attr.attribute "aria-valuenow" (String.fromFloat config.value)
+            , Attr.attribute "aria-label" config.label
+            ]
+
+        valueTextAttr =
+            case config.valueText of
+                Nothing ->
+                    []
+
+                Just t ->
+                    [ Attr.attribute "aria-valuetext" t ]
+
+        lowAttr =
+            case config.low of
+                Nothing ->
+                    []
+
+                Just l ->
+                    [ Attr.attribute "data-low" (String.fromFloat l) ]
+
+        highAttr =
+            case config.high of
+                Nothing ->
+                    []
+
+                Just h ->
+                    [ Attr.attribute "data-high" (String.fromFloat h) ]
+
+        optimumAttr =
+            case config.optimum of
+                Nothing ->
+                    []
+
+                Just o ->
+                    [ Attr.attribute "data-optimum" (String.fromFloat o) ]
+    in
+    config.content (baseAttrs ++ valueTextAttr ++ lowAttr ++ highAttr ++ optimumAttr)
+
+
+
+-- SIMPLE BUILDER API
+
+
+{-| Opaque attribute type for the builder-style `simple` API. -}
+type SimpleAttribute msg
+    = SimpleAttribute (MeterBuilder msg -> MeterBuilder msg)
+
+
+{-| Builder record holding all configuration for a simple meter. -}
+type alias MeterBuilder msg =
+    { id : String
+    , label : String
+    , min : Float
+    , max : Float
+    , value : Float
+    , low : Maybe Float
+    , high : Maybe Float
+    , optimum : Maybe Float
+    , valueText : Maybe String
+    , htmlAttributes : List (Html.Attribute msg)
+    }
+
+
+defaultMeterBuilder : String -> String -> Float -> MeterBuilder msg
+defaultMeterBuilder id label value =
+    { id = id
+    , label = label
+    , min = 0
+    , max = 100
+    , value = value
+    , low = Nothing
+    , high = Nothing
+    , optimum = Nothing
+    , valueText = Nothing
+    , htmlAttributes = []
+    }
+
+
+{-| Render a meter using the builder API.
+
+The first argument is the element ID, the second is the accessible label,
+and the third is the current value. Min defaults to 0, max defaults to 100.
+
+    Ui.Meter.simple "disk-usage" "Disk usage" 73
+        [ Ui.Meter.simpleLow 25
+        , Ui.Meter.simpleHigh 75
+        , Ui.Meter.simpleValueText "73%"
+        ]
+-}
+simple : String -> String -> Float -> List (SimpleAttribute msg) -> Html.Html msg
+simple id label value attrs =
+    let
+        builder =
+            List.foldl applySimpleAttr (defaultMeterBuilder id label value) attrs
+    in
+    view
+        { id = builder.id
+        , min = builder.min
+        , max = builder.max
+        , value = builder.value
+        , low = builder.low
+        , high = builder.high
+        , optimum = builder.optimum
+        , label = builder.label
+        , valueText = builder.valueText
+        , content = \ariaAttrs -> Html.div (ariaAttrs ++ builder.htmlAttributes) []
+        }
+
+
+applySimpleAttr : SimpleAttribute msg -> MeterBuilder msg -> MeterBuilder msg
+applySimpleAttr (SimpleAttribute f) builder =
+    f builder
+
+
+{-| Set the minimum value of the meter range. -}
+simpleMin : Float -> SimpleAttribute msg
+simpleMin v =
+    SimpleAttribute (\b -> { b | min = v })
+
+
+{-| Set the maximum value of the meter range. -}
+simpleMax : Float -> SimpleAttribute msg
+simpleMax v =
+    SimpleAttribute (\b -> { b | max = v })
+
+
+{-| Set the low threshold. -}
+simpleLow : Float -> SimpleAttribute msg
+simpleLow v =
+    SimpleAttribute (\b -> { b | low = Just v })
+
+
+{-| Set the high threshold. -}
+simpleHigh : Float -> SimpleAttribute msg
+simpleHigh v =
+    SimpleAttribute (\b -> { b | high = Just v })
+
+
+{-| Set the optimum value. -}
+simpleOptimum : Float -> SimpleAttribute msg
+simpleOptimum v =
+    SimpleAttribute (\b -> { b | optimum = Just v })
+
+
+{-| Set a human-readable description of the current value. -}
+simpleValueText : String -> SimpleAttribute msg
+simpleValueText t =
+    SimpleAttribute (\b -> { b | valueText = Just t })
+
+
+{-| Add raw HTML attributes in the simple API. -}
+simpleHtmlAttributes : List (Html.Attribute msg) -> SimpleAttribute msg
+simpleHtmlAttributes htmlAttrs =
+    SimpleAttribute (\b -> { b | htmlAttributes = b.htmlAttributes ++ htmlAttrs })

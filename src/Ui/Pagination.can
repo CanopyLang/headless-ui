@@ -1,0 +1,425 @@
+module Ui.Pagination exposing
+    ( State, Msg(..), OutMsg(..)
+    , Config, ViewConfig
+    , init, update, view
+    , currentPage, totalPages
+    , SimpleAttribute
+    , simple
+    , simpleTotalPages
+    , simpleOnMsg
+    , simpleRenderContainer, simpleRenderPage, simpleRenderPrevButton, simpleRenderNextButton
+    , simpleHtmlAttributes
+    )
+
+{-| Accessible pagination control implementing WAI-ARIA navigation
+landmarks.
+
+Provides page navigation with correct ARIA attributes (`aria-current`,
+`aria-label`, `aria-disabled`), previous/next buttons, and page
+clamping to the valid `[1, totalPages]` range.
+
+# State
+@docs State, Msg, OutMsg
+
+# Configuration
+@docs Config, ViewConfig
+
+# TEA
+@docs init, update, view
+
+# Queries
+@docs currentPage, totalPages
+-}
+
+import Html
+import Html.Attributes as Attr
+import Html.Events as Events
+import Json.Decode as Decode
+import Ui.Internal.KeyHandler as KeyHandler
+
+
+-- TYPES
+
+
+{-| Opaque component state. Store in your model. -}
+type State
+    = State StateRecord
+
+
+type alias StateRecord =
+    { currentPage : Int
+    , pageCount : Int
+    }
+
+
+{-| Opaque internal messages. Delegate to `update`. -}
+type Msg
+    = GoToPage Int
+    | NextPage
+    | PrevPage
+    | FirstPage
+    | LastPage
+
+
+{-| Meaningful events communicated to the parent when the page
+changes. -}
+type OutMsg
+    = PageChanged Int
+
+
+{-| Component configuration. -}
+type alias Config =
+    { id : String
+    , totalPages : Int
+    }
+
+
+{-| Rendering configuration. The parent provides functions that produce
+the actual HTML, receiving ARIA attributes to spread onto elements. -}
+type alias ViewConfig msg =
+    { toMsg : Msg -> msg
+    , container :
+        List (Html.Attribute msg)
+        -> List (Html.Html msg)
+        -> Html.Html msg
+    , page :
+        Int
+        -> { isCurrent : Bool }
+        -> List (Html.Attribute msg)
+        -> Html.Html msg
+    , prevButton :
+        { disabled : Bool }
+        -> List (Html.Attribute msg)
+        -> Html.Html msg
+    , nextButton :
+        { disabled : Bool }
+        -> List (Html.Attribute msg)
+        -> Html.Html msg
+    }
+
+
+-- INIT
+
+
+{-| Initialize pagination state with the given current page and
+total number of pages. -}
+init : { currentPage : Int, totalPages : Int } -> State
+init cfg =
+    State
+        { currentPage = clampPage 1 cfg.totalPages cfg.currentPage
+        , pageCount = cfg.totalPages
+        }
+
+
+-- UPDATE
+
+
+{-| Process an internal message. Returns updated state and an optional
+OutMsg when the current page changes. Pages are clamped to the valid
+`[1, totalPages]` range. -}
+update : Config -> Msg -> State -> ( State, Maybe OutMsg )
+update config msg (State state) =
+    case msg of
+        GoToPage page ->
+            goTo config state page
+
+        NextPage ->
+            goTo config state (state.currentPage + 1)
+
+        PrevPage ->
+            goTo config state (state.currentPage - 1)
+
+        FirstPage ->
+            goTo config state 1
+
+        LastPage ->
+            goTo config state state.pageCount
+
+
+goTo : Config -> StateRecord -> Int -> ( State, Maybe OutMsg )
+goTo _ state targetPage =
+    let
+        clamped =
+            clampPage 1 state.pageCount targetPage
+    in
+    if clamped == state.currentPage then
+        ( State state, Nothing )
+    else
+        ( State { state | currentPage = clamped }
+        , Just (PageChanged clamped)
+        )
+
+
+clampPage : Int -> Int -> Int -> Int
+clampPage lo hi val =
+    if val < lo then
+        lo
+    else if val > hi then
+        hi
+    else
+        val
+
+
+-- QUERIES
+
+
+{-| Get the current page number (1-indexed). -}
+currentPage : State -> Int
+currentPage (State state) =
+    state.currentPage
+
+
+{-| Get the total number of pages. -}
+totalPages : State -> Int
+totalPages (State state) =
+    state.pageCount
+
+
+-- VIEW
+
+
+{-| Render the pagination navigation with correct ARIA attributes.
+Produces a `nav` element with `aria-label "Pagination"` containing
+previous/next buttons and individual page buttons. -}
+view : Config -> ViewConfig msg -> State -> Html.Html msg
+view config viewCfg (State state) =
+    let
+        isFirst =
+            state.currentPage <= 1
+
+        isLast =
+            state.currentPage >= state.pageCount
+
+        prevAttrs =
+            [ Attr.attribute "aria-label" "Previous page"
+            , Attr.attribute "aria-disabled" (KeyHandler.boolStr isFirst)
+            , if isFirst then
+                Attr.class ""
+              else
+                Events.onClick (viewCfg.toMsg PrevPage)
+            ]
+
+        nextAttrs =
+            [ Attr.attribute "aria-label" "Next page"
+            , Attr.attribute "aria-disabled" (KeyHandler.boolStr isLast)
+            , if isLast then
+                Attr.class ""
+              else
+                Events.onClick (viewCfg.toMsg NextPage)
+            ]
+
+        pageButtons =
+            List.map (viewPageButton config viewCfg state) (List.range 1 state.pageCount)
+
+        containerAttrs =
+            [ Attr.id config.id ]
+
+        navContent =
+            [ viewCfg.prevButton { disabled = isFirst } prevAttrs ]
+            ++ pageButtons
+            ++ [ viewCfg.nextButton { disabled = isLast } nextAttrs ]
+    in
+    Html.nav [ Attr.attribute "aria-label" "Pagination" ]
+        [ viewCfg.container containerAttrs navContent ]
+
+
+viewPageButton : Config -> ViewConfig msg -> StateRecord -> Int -> Html.Html msg
+viewPageButton config viewCfg state page =
+    let
+        isCurrent =
+            page == state.currentPage
+
+        currentAttr =
+            if isCurrent then
+                [ Attr.attribute "aria-current" "page" ]
+            else
+                []
+
+        attrs =
+            [ Attr.attribute "aria-label" ("Page " ++ String.fromInt page)
+            , Events.onClick (viewCfg.toMsg (GoToPage page))
+            ] ++ currentAttr
+    in
+    viewCfg.page page { isCurrent = isCurrent } attrs
+
+
+-- BUILDER API
+
+
+{-| Opaque attribute for configuring the simple pagination builder. -}
+type SimpleAttribute msg
+    = SimpleAttribute (PaginationBuilder msg -> PaginationBuilder msg)
+
+
+{-| Builder record holding all configuration for `simple`. -}
+type alias PaginationBuilder msg =
+    { id : String
+    , pageTotalPages : Int
+    , toMsg : Maybe (Msg -> msg)
+    , renderContainer : Maybe (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg)
+    , renderPage : Maybe (Int -> { isCurrent : Bool } -> List (Html.Attribute msg) -> Html.Html msg)
+    , renderPrevButton : Maybe ({ disabled : Bool } -> List (Html.Attribute msg) -> Html.Html msg)
+    , renderNextButton : Maybe ({ disabled : Bool } -> List (Html.Attribute msg) -> Html.Html msg)
+    , htmlAttributes : List (Html.Attribute msg)
+    }
+
+
+{-| Render a pagination control with sensible defaults. When `simpleOnMsg` is
+provided the full interactive `view` is used; otherwise a static HTML
+representation is rendered. -}
+simple : String -> List (SimpleAttribute msg) -> State -> Html.Html msg
+simple id attrs state =
+    let
+        defaultBuilder =
+            { id = id
+            , pageTotalPages = 1
+            , toMsg = Nothing
+            , renderContainer = Nothing
+            , renderPage = Nothing
+            , renderPrevButton = Nothing
+            , renderNextButton = Nothing
+            , htmlAttributes = []
+            }
+
+        builder =
+            List.foldl (\(SimpleAttribute fn) b -> fn b) defaultBuilder attrs
+
+        containerRenderer =
+            Maybe.withDefault (\a c -> Html.div a c) builder.renderContainer
+
+        pageRenderer =
+            Maybe.withDefault
+                (\pg _ a -> Html.button a [ Html.text (String.fromInt pg) ])
+                builder.renderPage
+
+        prevRenderer =
+            Maybe.withDefault
+                (\_ a -> Html.button a [ Html.text "Previous" ])
+                builder.renderPrevButton
+
+        nextRenderer =
+            Maybe.withDefault
+                (\_ a -> Html.button a [ Html.text "Next" ])
+                builder.renderNextButton
+    in
+    case builder.toMsg of
+        Just wrap ->
+            let
+                config =
+                    { id = builder.id
+                    , totalPages = builder.pageTotalPages
+                    }
+
+                viewCfg =
+                    { toMsg = wrap
+                    , container = containerRenderer
+                    , page = pageRenderer
+                    , prevButton = prevRenderer
+                    , nextButton = nextRenderer
+                    }
+            in
+            view config viewCfg state
+
+        Nothing ->
+            simpleStaticPagination builder containerRenderer pageRenderer prevRenderer nextRenderer state
+
+
+simpleStaticPagination :
+    PaginationBuilder msg
+    -> (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg)
+    -> (Int -> { isCurrent : Bool } -> List (Html.Attribute msg) -> Html.Html msg)
+    -> ({ disabled : Bool } -> List (Html.Attribute msg) -> Html.Html msg)
+    -> ({ disabled : Bool } -> List (Html.Attribute msg) -> Html.Html msg)
+    -> State
+    -> Html.Html msg
+simpleStaticPagination builder containerRenderer pageRenderer prevRenderer nextRenderer (State state) =
+    let
+        isFirst =
+            state.currentPage <= 1
+
+        isLast =
+            state.currentPage >= state.pageCount
+
+        prevAttrs =
+            [ Attr.attribute "aria-label" "Previous page"
+            , Attr.attribute "aria-disabled" (KeyHandler.boolStr isFirst)
+            ]
+
+        nextAttrs =
+            [ Attr.attribute "aria-label" "Next page"
+            , Attr.attribute "aria-disabled" (KeyHandler.boolStr isLast)
+            ]
+
+        pageButtons =
+            List.map
+                (\pg ->
+                    let
+                        isCurrent =
+                            pg == state.currentPage
+
+                        currentAttr =
+                            if isCurrent then
+                                [ Attr.attribute "aria-current" "page" ]
+                            else
+                                []
+
+                        pgAttrs =
+                            [ Attr.attribute "aria-label" ("Page " ++ String.fromInt pg)
+                            ] ++ currentAttr
+                    in
+                    pageRenderer pg { isCurrent = isCurrent } pgAttrs
+                )
+                (List.range 1 state.pageCount)
+
+        containerAttrs =
+            [ Attr.id builder.id ] ++ builder.htmlAttributes
+
+        navContent =
+            [ prevRenderer { disabled = isFirst } prevAttrs ]
+            ++ pageButtons
+            ++ [ nextRenderer { disabled = isLast } nextAttrs ]
+    in
+    Html.nav [ Attr.attribute "aria-label" "Pagination" ]
+        [ containerRenderer containerAttrs navContent ]
+
+
+{-| Set the total number of pages. -}
+simpleTotalPages : Int -> SimpleAttribute msg
+simpleTotalPages n =
+    SimpleAttribute (\b -> { b | pageTotalPages = n })
+
+
+{-| Provide a message wrapper to enable interactive behaviour. -}
+simpleOnMsg : (Msg -> msg) -> SimpleAttribute msg
+simpleOnMsg wrap =
+    SimpleAttribute (\b -> { b | toMsg = Just wrap })
+
+
+{-| Override the container renderer. -}
+simpleRenderContainer : (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderContainer fn =
+    SimpleAttribute (\b -> { b | renderContainer = Just fn })
+
+
+{-| Override the page button renderer. -}
+simpleRenderPage : (Int -> { isCurrent : Bool } -> List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderPage fn =
+    SimpleAttribute (\b -> { b | renderPage = Just fn })
+
+
+{-| Override the previous button renderer. -}
+simpleRenderPrevButton : ({ disabled : Bool } -> List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderPrevButton fn =
+    SimpleAttribute (\b -> { b | renderPrevButton = Just fn })
+
+
+{-| Override the next button renderer. -}
+simpleRenderNextButton : ({ disabled : Bool } -> List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderNextButton fn =
+    SimpleAttribute (\b -> { b | renderNextButton = Just fn })
+
+
+{-| Add extra HTML attributes to the root element. -}
+simpleHtmlAttributes : List (Html.Attribute msg) -> SimpleAttribute msg
+simpleHtmlAttributes a =
+    SimpleAttribute (\b -> { b | htmlAttributes = b.htmlAttributes ++ a })

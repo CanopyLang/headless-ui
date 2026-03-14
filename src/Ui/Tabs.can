@@ -4,6 +4,13 @@ module Ui.Tabs exposing
     , Config, ViewConfig
     , init, update, view
     , activeTab, setActiveTab
+    , SimpleAttribute, TabEntry
+    , simple
+    , tab, tabWithKey, tabDisabled
+    , simpleOrientation, simpleVertical, simpleManual
+    , simpleOnMsg
+    , simpleRenderTabList, simpleRenderTab, simpleRenderPanel
+    , simpleHtmlAttributes
     )
 
 {-| Accessible tab panels implementing the WAI-ARIA Tabs pattern.
@@ -31,6 +38,8 @@ import Html.Events as Events
 import Json.Decode as Decode
 import Ui.Internal.Id as Id
 import Ui.Internal.Keys as Keys
+import Ui.Internal.KeyHandler as KeyHandler
+import Ui.Internal.ListNav as ListNav
 
 
 -- TYPES
@@ -201,7 +210,7 @@ view config viewCfg (State state) =
             List.map (viewPanel config viewCfg state) config.tabs
     in
     Html.div []
-        [ viewCfg.tabList (List.map (Attr.map viewCfg.toMsg) tabListAttrs) renderedTabs
+        [ viewCfg.tabList tabListAttrs renderedTabs
         , Html.div [] renderedPanels
         ]
 
@@ -221,10 +230,10 @@ viewTab config viewCfg state tabItem =
         attrs =
             [ Attr.attribute "role" "tab"
             , Attr.id (Id.tabId config.id tabItem.id)
-            , Attr.attribute "aria-selected" (boolStr isActive)
+            , Attr.attribute "aria-selected" (KeyHandler.boolStr isActive)
             , Attr.attribute "aria-controls" (Id.tabPanelId config.id tabItem.id)
             , Attr.tabindex tabIndex
-            , Attr.attribute "aria-disabled" (boolStr tabItem.disabled)
+            , Attr.attribute "aria-disabled" (KeyHandler.boolStr tabItem.disabled)
             , Events.onClick (viewCfg.toMsg (ActivateTab tabItem.id))
             , onKeyDownTabs config viewCfg state tabItem
             ]
@@ -262,16 +271,16 @@ onKeyDownTabs config viewCfg state tabItem =
             List.map .id enabledTabs
 
         prevId =
-            findPrev tabItem.id enabledIds
+            ListNav.findPrev tabItem.id enabledIds
 
         nextId =
-            findNext tabItem.id enabledIds
+            ListNav.findNext tabItem.id enabledIds
 
         firstId =
-            Maybe.withDefault tabItem.id (List.head enabledIds)
+            Maybe.withDefault tabItem.id (ListNav.firstElement enabledIds)
 
         lastId =
-            Maybe.withDefault tabItem.id (lastElement enabledIds)
+            Maybe.withDefault tabItem.id (ListNav.lastElement enabledIds)
 
         navPrev =
             case config.orientation of
@@ -303,105 +312,10 @@ onKeyDownTabs config viewCfg state tabItem =
             , ( Keys.space, ActivateTab tabItem.id )
             ]
     in
-    preventDefaultOnKeyDown viewCfg.toMsg bindings
-
-
--- KEYBOARD HELPERS
-
-
-preventDefaultOnKeyDown : (Msg -> msg) -> List ( Int, Msg ) -> Html.Attribute msg
-preventDefaultOnKeyDown toMsg bindings =
-    Events.preventDefaultOn "keydown"
-        (Decode.field "keyCode" Decode.int
-            |> Decode.andThen (matchKeyBinding toMsg bindings)
-        )
-
-
-matchKeyBinding : (Msg -> msg) -> List ( Int, Msg ) -> Int -> Decode.Decoder ( msg, Bool )
-matchKeyBinding toMsg bindings keyCode =
-    matchKeyBindingHelp toMsg bindings keyCode
-
-
-matchKeyBindingHelp : (Msg -> msg) -> List ( Int, Msg ) -> Int -> Decode.Decoder ( msg, Bool )
-matchKeyBindingHelp toMsg bindings keyCode =
-    case bindings of
-        [] ->
-            Decode.fail "No matching key"
-
-        ( code, msg ) :: rest ->
-            if code == keyCode then
-                Decode.succeed ( toMsg msg, True )
-            else
-                matchKeyBindingHelp toMsg rest keyCode
-
-
--- LIST HELPERS
-
-
-findPrev : String -> List String -> String
-findPrev current ids =
-    findPrevHelp current ids (lastElement ids |> Maybe.withDefault current)
-
-
-findPrevHelp : String -> List String -> String -> String
-findPrevHelp current ids fallback =
-    case ids of
-        [] ->
-            fallback
-
-        [ x ] ->
-            if x == current then fallback else x
-
-        x :: y :: rest ->
-            if y == current then
-                x
-            else
-                findPrevHelp current (y :: rest) fallback
-
-
-findNext : String -> List String -> String
-findNext current ids =
-    findNextHelp current ids
-
-
-findNextHelp : String -> List String -> String
-findNextHelp current ids =
-    case ids of
-        [] ->
-            current
-
-        [ x ] ->
-            if x == current then
-                Maybe.withDefault current (List.head ids)
-            else
-                current
-
-        x :: y :: rest ->
-            if x == current then
-                y
-            else
-                findNextHelp current (y :: rest)
-
-
-lastElement : List a -> Maybe a
-lastElement list =
-    case list of
-        [] ->
-            Nothing
-
-        [ x ] ->
-            Just x
-
-        _ :: rest ->
-            lastElement rest
+    KeyHandler.preventDefaultOnKeyDown viewCfg.toMsg bindings
 
 
 -- HELPERS
-
-
-boolStr : Bool -> String
-boolStr val =
-    if val then "true" else "false"
 
 
 orientationAttr : Orientation -> Html.Attribute msg
@@ -412,3 +326,238 @@ orientationAttr orient =
 
         Vertical ->
             Attr.attribute "aria-orientation" "vertical"
+
+
+-- BUILDER API
+
+
+{-| Opaque attribute for configuring the simple tabs builder. -}
+type SimpleAttribute msg
+    = SimpleAttribute (TabsBuilder msg -> TabsBuilder msg)
+
+
+{-| A tab entry combining configuration and content for the simple API. -}
+type alias TabEntry msg =
+    { key : String
+    , label : String
+    , content : Html.Html msg
+    , disabled : Bool
+    }
+
+
+{-| Builder record holding all configuration for `simple`. -}
+type alias TabsBuilder msg =
+    { id : String
+    , tabs : List (TabEntry msg)
+    , orientation : Orientation
+    , activationMode : ActivationMode
+    , toMsg : Maybe (Msg -> msg)
+    , renderTabList : Maybe (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg)
+    , renderTab : Maybe (Tab -> { isActive : Bool } -> List (Html.Attribute msg) -> Html.Html msg)
+    , renderPanel : Maybe (Tab -> { isActive : Bool } -> List (Html.Attribute msg) -> Html.Html msg)
+    , htmlAttributes : List (Html.Attribute msg)
+    }
+
+
+{-| Render a tab panel with sensible defaults. Provide an `id`, a list
+of `SimpleAttribute`s to configure tabs and behaviour, and the current
+`State`. When a `simpleOnMsg` is provided the full interactive `view`
+is used; otherwise a static HTML representation is rendered. -}
+simple : String -> List (SimpleAttribute msg) -> State -> Html.Html msg
+simple id attrs state =
+    let
+        defaultBuilder =
+            { id = id
+            , tabs = []
+            , orientation = Horizontal
+            , activationMode = Automatic
+            , toMsg = Nothing
+            , renderTabList = Nothing
+            , renderTab = Nothing
+            , renderPanel = Nothing
+            , htmlAttributes = []
+            }
+
+        builder =
+            List.foldl (\(SimpleAttribute fn) b -> fn b) defaultBuilder attrs
+
+        tabItems =
+            List.map (\entry -> { id = entry.key, label = entry.label, disabled = entry.disabled }) builder.tabs
+
+        firstKey =
+            List.head builder.tabs
+                |> Maybe.map .key
+                |> Maybe.withDefault ""
+
+        config =
+            { id = builder.id
+            , tabs = tabItems
+            , activeTab = firstKey
+            , orientation = builder.orientation
+            , activationMode = builder.activationMode
+            }
+
+        contentForKey key =
+            List.foldl
+                (\entry acc ->
+                    if entry.key == key then
+                        entry.content
+                    else
+                        acc
+                )
+                (Html.text "")
+                builder.tabs
+
+        tabListRenderer =
+            Maybe.withDefault (\a c -> Html.div a c) builder.renderTabList
+
+        tabRenderer =
+            Maybe.withDefault (\tabItem _ a -> Html.button a [ Html.text tabItem.label ]) builder.renderTab
+
+        panelRenderer =
+            Maybe.withDefault (\tabItem _ a -> Html.div a [ contentForKey tabItem.id ]) builder.renderPanel
+    in
+    case builder.toMsg of
+        Just wrap ->
+            let
+                viewCfg =
+                    { toMsg = wrap
+                    , tabList = tabListRenderer
+                    , tab = tabRenderer
+                    , panel = panelRenderer
+                    , panelContent = contentForKey
+                    }
+            in
+            view config viewCfg state
+
+        Nothing ->
+            simpleStaticTabs builder tabItems contentForKey tabListRenderer tabRenderer panelRenderer state
+
+
+simpleStaticTabs :
+    TabsBuilder msg
+    -> List Tab
+    -> (String -> Html.Html msg)
+    -> (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg)
+    -> (Tab -> { isActive : Bool } -> List (Html.Attribute msg) -> Html.Html msg)
+    -> (Tab -> { isActive : Bool } -> List (Html.Attribute msg) -> Html.Html msg)
+    -> State
+    -> Html.Html msg
+simpleStaticTabs builder tabItems contentForKey tabListRenderer tabRenderer panelRenderer (State state) =
+    let
+        currentActive =
+            state.activeTabId
+
+        tabListAttrs =
+            [ Attr.attribute "role" "tablist"
+            , Attr.id builder.id
+            ]
+
+        renderedTabs =
+            List.map
+                (\tabItem ->
+                    let
+                        isActive =
+                            tabItem.id == currentActive
+                    in
+                    tabRenderer tabItem { isActive = isActive }
+                        [ Attr.attribute "role" "tab"
+                        , Attr.id (Id.tabId builder.id tabItem.id)
+                        , Attr.attribute "aria-selected" (KeyHandler.boolStr isActive)
+                        , Attr.attribute "aria-controls" (Id.tabPanelId builder.id tabItem.id)
+                        , Attr.tabindex (if isActive then 0 else -1)
+                        , Attr.attribute "aria-disabled" (KeyHandler.boolStr tabItem.disabled)
+                        ]
+                )
+                tabItems
+
+        renderedPanels =
+            List.map
+                (\tabItem ->
+                    let
+                        isActive =
+                            tabItem.id == currentActive
+                    in
+                    panelRenderer tabItem { isActive = isActive }
+                        [ Attr.attribute "role" "tabpanel"
+                        , Attr.id (Id.tabPanelId builder.id tabItem.id)
+                        , Attr.attribute "aria-labelledby" (Id.tabId builder.id tabItem.id)
+                        , Attr.tabindex 0
+                        , if isActive then
+                            Attr.style "display" "block"
+                          else
+                            Attr.style "display" "none"
+                        ]
+                )
+                tabItems
+    in
+    Html.div builder.htmlAttributes
+        [ tabListRenderer tabListAttrs renderedTabs
+        , Html.div [] renderedPanels
+        ]
+
+
+{-| Add a tab entry. The key is set equal to the label. -}
+tab : String -> Html.Html msg -> SimpleAttribute msg
+tab label content =
+    SimpleAttribute (\b -> { b | tabs = b.tabs ++ [ { key = label, label = label, content = content, disabled = False } ] })
+
+
+{-| Add a tab entry with an explicit key. -}
+tabWithKey : String -> String -> Html.Html msg -> SimpleAttribute msg
+tabWithKey key label content =
+    SimpleAttribute (\b -> { b | tabs = b.tabs ++ [ { key = key, label = label, content = content, disabled = False } ] })
+
+
+{-| Add a disabled tab entry with an explicit key. -}
+tabDisabled : String -> String -> Html.Html msg -> SimpleAttribute msg
+tabDisabled key label content =
+    SimpleAttribute (\b -> { b | tabs = b.tabs ++ [ { key = key, label = label, content = content, disabled = True } ] })
+
+
+{-| Set the orientation for keyboard navigation. -}
+simpleOrientation : Orientation -> SimpleAttribute msg
+simpleOrientation o =
+    SimpleAttribute (\b -> { b | orientation = o })
+
+
+{-| Shorthand for vertical orientation. -}
+simpleVertical : SimpleAttribute msg
+simpleVertical =
+    simpleOrientation Vertical
+
+
+{-| Shorthand for manual activation mode. -}
+simpleManual : SimpleAttribute msg
+simpleManual =
+    SimpleAttribute (\b -> { b | activationMode = Manual })
+
+
+{-| Provide a message wrapper to enable interactive behaviour. -}
+simpleOnMsg : (Msg -> msg) -> SimpleAttribute msg
+simpleOnMsg wrap =
+    SimpleAttribute (\b -> { b | toMsg = Just wrap })
+
+
+{-| Override the tab list renderer. -}
+simpleRenderTabList : (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderTabList fn =
+    SimpleAttribute (\b -> { b | renderTabList = Just fn })
+
+
+{-| Override the individual tab renderer. -}
+simpleRenderTab : (Tab -> { isActive : Bool } -> List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderTab fn =
+    SimpleAttribute (\b -> { b | renderTab = Just fn })
+
+
+{-| Override the panel renderer. -}
+simpleRenderPanel : (Tab -> { isActive : Bool } -> List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderPanel fn =
+    SimpleAttribute (\b -> { b | renderPanel = Just fn })
+
+
+{-| Add extra HTML attributes to the root element. -}
+simpleHtmlAttributes : List (Html.Attribute msg) -> SimpleAttribute msg
+simpleHtmlAttributes a =
+    SimpleAttribute (\b -> { b | htmlAttributes = b.htmlAttributes ++ a })

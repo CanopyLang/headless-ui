@@ -4,6 +4,13 @@ module Ui.Accordion exposing
     , Config, ViewConfig
     , init, update, view
     , expandedSections, expand, collapse, toggle
+    , SimpleAttribute, AccordionEntry
+    , simple
+    , section, sectionDisabled
+    , simpleExpanded, simpleSingle, simpleMultiple
+    , simpleOnMsg
+    , simpleRenderContainer, simpleRenderSection
+    , simpleHtmlAttributes
     )
 
 {-| Accessible accordion implementing the WAI-ARIA Accordion pattern.
@@ -31,6 +38,8 @@ import Html.Events as Events
 import Json.Decode as Decode
 import Ui.Internal.Id as Id
 import Ui.Internal.Keys as Keys
+import Ui.Internal.KeyHandler as KeyHandler
+import Ui.Internal.ListNav as ListNav
 
 
 -- TYPES
@@ -244,29 +253,29 @@ viewHeader config viewCfg state section isExpanded extraAttrs =
             List.map .id enabledSections
 
         prevId =
-            findPrev section.id enabledIds
+            ListNav.findPrev section.id enabledIds
 
         nextId =
-            findNext section.id enabledIds
+            ListNav.findNext section.id enabledIds
 
         firstId =
-            Maybe.withDefault section.id (List.head enabledIds)
+            Maybe.withDefault section.id (ListNav.firstElement enabledIds)
 
         lastId =
-            Maybe.withDefault section.id (lastElement enabledIds)
+            Maybe.withDefault section.id (ListNav.lastElement enabledIds)
 
         attrs =
             [ Attr.id (Id.header config.id section.id)
             , Attr.attribute "role" "button"
-            , Attr.attribute "aria-expanded" (boolStr isExpanded)
+            , Attr.attribute "aria-expanded" (KeyHandler.boolStr isExpanded)
             , Attr.attribute "aria-controls" (Id.panel config.id section.id)
-            , Attr.attribute "aria-disabled" (boolStr section.disabled)
+            , Attr.attribute "aria-disabled" (KeyHandler.boolStr section.disabled)
             , Attr.tabindex (if section.id == state.focusedSection then 0 else -1)
             , if section.disabled then
                 Attr.class ""
               else
                 Events.onClick (viewCfg.toMsg (ToggleSection section.id))
-            , preventDefaultOnKeyDown viewCfg.toMsg
+            , KeyHandler.preventDefaultOnKeyDown viewCfg.toMsg
                 [ ( Keys.enter, ToggleSection section.id )
                 , ( Keys.space, ToggleSection section.id )
                 , ( Keys.arrowDown, FocusSection nextId )
@@ -297,91 +306,220 @@ viewPanelContent config viewCfg section isExpanded extraAttrs =
         [ viewCfg.panelContent section.id ]
 
 
--- KEYBOARD HELPERS
+-- BUILDER API
 
 
-preventDefaultOnKeyDown : (Msg -> msg) -> List ( Int, Msg ) -> Html.Attribute msg
-preventDefaultOnKeyDown toMsg bindings =
-    Events.preventDefaultOn "keydown"
-        (Decode.field "keyCode" Decode.int
-            |> Decode.andThen (matchKeyBinding toMsg bindings)
-        )
+{-| Opaque attribute for configuring the simple accordion builder. -}
+type SimpleAttribute msg
+    = SimpleAttribute (AccordionBuilder msg -> AccordionBuilder msg)
 
 
-matchKeyBinding : (Msg -> msg) -> List ( Int, Msg ) -> Int -> Decode.Decoder ( msg, Bool )
-matchKeyBinding toMsg bindings keyCode =
-    case bindings of
-        [] ->
-            Decode.fail "No matching key"
-
-        ( code, msg ) :: rest ->
-            if code == keyCode then
-                Decode.succeed ( toMsg msg, True )
-            else
-                matchKeyBinding toMsg rest keyCode
+{-| An accordion entry combining configuration and content for the simple API. -}
+type alias AccordionEntry msg =
+    { key : String
+    , headerLabel : String
+    , content : Html.Html msg
+    , disabled : Bool
+    }
 
 
--- LIST HELPERS
+{-| Builder record holding all configuration for `simple`. -}
+type alias AccordionBuilder msg =
+    { id : String
+    , sections : List (AccordionEntry msg)
+    , expanded : List String
+    , collapseMode : CollapseMode
+    , toMsg : Maybe (Msg -> msg)
+    , renderContainer : Maybe (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg)
+    , renderSection : Maybe (Section -> { isExpanded : Bool } -> { header : List (Html.Attribute msg) -> Html.Html msg, panel : List (Html.Attribute msg) -> Html.Html msg } -> Html.Html msg)
+    , htmlAttributes : List (Html.Attribute msg)
+    }
 
 
-findPrev : String -> List String -> String
-findPrev current ids =
-    findPrevHelp current ids (lastElement ids |> Maybe.withDefault current)
+{-| Render an accordion with sensible defaults. When a `simpleOnMsg` is
+provided the full interactive `view` is used; otherwise a static HTML
+representation is rendered. -}
+simple : String -> List (SimpleAttribute msg) -> State -> Html.Html msg
+simple id attrs state =
+    let
+        defaultBuilder =
+            { id = id
+            , sections = []
+            , expanded = []
+            , collapseMode = Single
+            , toMsg = Nothing
+            , renderContainer = Nothing
+            , renderSection = Nothing
+            , htmlAttributes = []
+            }
+
+        builder =
+            List.foldl (\(SimpleAttribute fn) b -> fn b) defaultBuilder attrs
+
+        sectionItems =
+            List.map (\entry -> { id = entry.key, disabled = entry.disabled }) builder.sections
+
+        contentForKey key =
+            List.foldl
+                (\entry acc ->
+                    if entry.key == key then
+                        entry.content
+                    else
+                        acc
+                )
+                (Html.text "")
+                builder.sections
+
+        headerForKey key =
+            List.foldl
+                (\entry acc ->
+                    if entry.key == key then
+                        entry.headerLabel
+                    else
+                        acc
+                )
+                ""
+                builder.sections
+
+        config =
+            { id = builder.id
+            , sections = sectionItems
+            , expanded = builder.expanded
+            , collapseMode = builder.collapseMode
+            }
+
+        containerRenderer =
+            Maybe.withDefault (\a c -> Html.div a c) builder.renderContainer
+
+        defaultSectionRenderer sec isExpandedRec parts =
+            Html.div []
+                [ parts.header []
+                , parts.panel []
+                ]
+
+        sectionRenderer =
+            Maybe.withDefault defaultSectionRenderer builder.renderSection
+    in
+    case builder.toMsg of
+        Just wrap ->
+            let
+                viewCfg =
+                    { toMsg = wrap
+                    , container = containerRenderer
+                    , section = sectionRenderer
+                    , headerContent = \key -> Html.text (headerForKey key)
+                    , panelContent = contentForKey
+                    }
+            in
+            view config viewCfg state
+
+        Nothing ->
+            simpleStaticAccordion builder sectionItems contentForKey headerForKey containerRenderer sectionRenderer state
 
 
-findPrevHelp : String -> List String -> String -> String
-findPrevHelp current ids fallback =
-    case ids of
-        [] ->
-            fallback
+simpleStaticAccordion :
+    AccordionBuilder msg
+    -> List Section
+    -> (String -> Html.Html msg)
+    -> (String -> String)
+    -> (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg)
+    -> (Section -> { isExpanded : Bool } -> { header : List (Html.Attribute msg) -> Html.Html msg, panel : List (Html.Attribute msg) -> Html.Html msg } -> Html.Html msg)
+    -> State
+    -> Html.Html msg
+simpleStaticAccordion builder sectionItems contentForKey headerForKey containerRenderer sectionRenderer (State state) =
+    let
+        containerAttrs =
+            [ Attr.id builder.id ] ++ builder.htmlAttributes
 
-        [ x ] ->
-            if x == current then fallback else x
+        renderedSections =
+            List.map
+                (\sec ->
+                    let
+                        isExpanded =
+                            List.member sec.id state.expanded
 
-        x :: y :: rest ->
-            if y == current then
-                x
-            else
-                findPrevHelp current (y :: rest) fallback
+                        headerView extraAttrs =
+                            Html.button
+                                ([ Attr.id (Id.header builder.id sec.id)
+                                 , Attr.attribute "role" "button"
+                                 , Attr.attribute "aria-expanded" (KeyHandler.boolStr isExpanded)
+                                 , Attr.attribute "aria-controls" (Id.panel builder.id sec.id)
+                                 , Attr.attribute "aria-disabled" (KeyHandler.boolStr sec.disabled)
+                                 , Attr.tabindex 0
+                                 ] ++ extraAttrs)
+                                [ Html.text (headerForKey sec.id) ]
 
-
-findNext : String -> List String -> String
-findNext current ids =
-    findNextHelp current ids
-
-
-findNextHelp : String -> List String -> String
-findNextHelp current ids =
-    case ids of
-        [] ->
-            current
-
-        [ x ] ->
-            if x == current then
-                Maybe.withDefault current (List.head ids)
-            else
-                current
-
-        x :: y :: rest ->
-            if x == current then
-                y
-            else
-                findNextHelp current (y :: rest)
-
-
-lastElement : List a -> Maybe a
-lastElement list =
-    case list of
-        [] ->
-            Nothing
-
-        [ x ] ->
-            Just x
-
-        _ :: rest ->
-            lastElement rest
+                        panelView extraAttrs =
+                            Html.div
+                                ([ Attr.id (Id.panel builder.id sec.id)
+                                 , Attr.attribute "role" "region"
+                                 , Attr.attribute "aria-labelledby" (Id.header builder.id sec.id)
+                                 , if isExpanded then
+                                    Attr.style "display" "block"
+                                   else
+                                    Attr.style "display" "none"
+                                 ] ++ extraAttrs)
+                                [ contentForKey sec.id ]
+                    in
+                    sectionRenderer sec { isExpanded = isExpanded }
+                        { header = headerView
+                        , panel = panelView
+                        }
+                )
+                sectionItems
+    in
+    containerRenderer containerAttrs renderedSections
 
 
-boolStr : Bool -> String
-boolStr val =
-    if val then "true" else "false"
+{-| Add a section entry. -}
+section : String -> String -> Html.Html msg -> SimpleAttribute msg
+section key headerLabel content =
+    SimpleAttribute (\b -> { b | sections = b.sections ++ [ { key = key, headerLabel = headerLabel, content = content, disabled = False } ] })
+
+
+{-| Add a disabled section entry. -}
+sectionDisabled : String -> String -> Html.Html msg -> SimpleAttribute msg
+sectionDisabled key headerLabel content =
+    SimpleAttribute (\b -> { b | sections = b.sections ++ [ { key = key, headerLabel = headerLabel, content = content, disabled = True } ] })
+
+
+{-| Set which sections start expanded. -}
+simpleExpanded : List String -> SimpleAttribute msg
+simpleExpanded keys =
+    SimpleAttribute (\b -> { b | expanded = keys })
+
+
+{-| Set collapse mode to Single (only one section open at a time). -}
+simpleSingle : SimpleAttribute msg
+simpleSingle =
+    SimpleAttribute (\b -> { b | collapseMode = Single })
+
+
+{-| Set collapse mode to Multiple (many sections can be open). -}
+simpleMultiple : SimpleAttribute msg
+simpleMultiple =
+    SimpleAttribute (\b -> { b | collapseMode = Multiple })
+
+
+{-| Provide a message wrapper to enable interactive behaviour. -}
+simpleOnMsg : (Msg -> msg) -> SimpleAttribute msg
+simpleOnMsg wrap =
+    SimpleAttribute (\b -> { b | toMsg = Just wrap })
+
+
+{-| Override the container renderer. -}
+simpleRenderContainer : (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderContainer fn =
+    SimpleAttribute (\b -> { b | renderContainer = Just fn })
+
+
+{-| Override the section renderer. -}
+simpleRenderSection : (Section -> { isExpanded : Bool } -> { header : List (Html.Attribute msg) -> Html.Html msg, panel : List (Html.Attribute msg) -> Html.Html msg } -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderSection fn =
+    SimpleAttribute (\b -> { b | renderSection = Just fn })
+
+
+{-| Add extra HTML attributes to the root element. -}
+simpleHtmlAttributes : List (Html.Attribute msg) -> SimpleAttribute msg
+simpleHtmlAttributes a =
+    SimpleAttribute (\b -> { b | htmlAttributes = b.htmlAttributes ++ a })

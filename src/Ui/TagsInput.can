@@ -1,0 +1,557 @@
+module Ui.TagsInput exposing
+    ( State, Msg(..), OutMsg(..)
+    , Config, ViewConfig
+    , init, update, view
+    , tags, inputValue
+    , SimpleAttribute
+    , simple
+    , simplePlaceholder, simpleMaxTags, simpleDisabled
+    , simpleOnMsg
+    , simpleRenderContainer, simpleRenderTag, simpleRenderInput, simpleRenderRemoveButton
+    , simpleHtmlAttributes
+    )
+
+{-| Accessible tags input for managing a list of string tags.
+
+Provides keyboard interaction (Enter to add a tag, Backspace on empty
+input to remove the last tag), proper ARIA labels on remove buttons,
+and optional maximum tag count enforcement.
+
+# State
+@docs State, Msg, OutMsg
+
+# Configuration
+@docs Config, ViewConfig
+
+# TEA
+@docs init, update, view
+
+# Queries
+@docs tags, inputValue
+-}
+
+import Html
+import Html.Attributes as Attr
+import Html.Events as Events
+import Json.Decode as Decode
+import Ui.Internal.Id as Id
+import Ui.Internal.Keys as Keys
+import Ui.Internal.KeyHandler as KeyHandler
+
+
+-- TYPES
+
+
+{-| Opaque component state. Store in your model. -}
+type State
+    = State StateRecord
+
+
+type alias StateRecord =
+    { tags : List String
+    , inputValue : String
+    , focusedTagIndex : Maybe Int
+    }
+
+
+{-| Internal messages. Delegate to `update`.
+
+- `SetInput String` — update the text input value
+- `AddTag` — add the current input value as a new tag
+- `RemoveTag Int` — remove the tag at the given index
+- `RemoveLast` — remove the last tag in the list
+- `FocusTag Int` — focus the tag at the given index
+- `ClearFocus` — clear tag focus, returning focus to the input
+-}
+type Msg
+    = SetInput String
+    | AddTag
+    | RemoveTag Int
+    | RemoveLast
+    | FocusTag Int
+    | ClearFocus
+
+
+{-| Meaningful events communicated to the parent.
+
+- `TagAdded String` — a new tag was successfully added
+- `TagRemoved String` — a tag was removed, carrying its value
+- `InputChanged String` — the text input value changed
+-}
+type OutMsg
+    = TagAdded String
+    | TagRemoved String
+    | InputChanged String
+
+
+{-| Component configuration. -}
+type alias Config =
+    { id : String
+    , placeholder : String
+    , maxTags : Maybe Int
+    , disabled : Bool
+    }
+
+
+{-| Rendering configuration. The parent provides functions that produce
+the actual HTML, receiving ARIA attributes to spread onto elements.
+
+- `container` — wraps all tags and the input
+- `tag` — renders a single tag, receiving its value, index, focus state, and attrs
+- `input` — renders the text input for adding new tags
+- `removeButton` — renders the remove button for a tag at a given index
+-}
+type alias ViewConfig msg =
+    { toMsg : Msg -> msg
+    , container : List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg
+    , tag : String -> Int -> { isFocused : Bool } -> List (Html.Attribute msg) -> Html.Html msg
+    , input : List (Html.Attribute msg) -> Html.Html msg
+    , removeButton : Int -> List (Html.Attribute msg) -> Html.Html msg
+    }
+
+
+-- INIT
+
+
+{-| Initialize tags input state with the given list of tags. -}
+init : { tags : List String } -> State
+init opts =
+    State
+        { tags = opts.tags
+        , inputValue = ""
+        , focusedTagIndex = Nothing
+        }
+
+
+-- UPDATE
+
+
+{-| Process an internal message. Returns updated state and an optional
+OutMsg for meaningful events. AddTag trims whitespace, rejects empty
+strings, and respects the maxTags limit. -}
+update : Config -> Msg -> State -> ( State, Maybe OutMsg )
+update config msg (State state) =
+    case msg of
+        SetInput val ->
+            ( State { state | inputValue = val, focusedTagIndex = Nothing }
+            , Just (InputChanged val)
+            )
+
+        AddTag ->
+            let
+                trimmed =
+                    String.trim state.inputValue
+
+                atMax =
+                    case config.maxTags of
+                        Just max ->
+                            List.length state.tags >= max
+
+                        Nothing ->
+                            False
+            in
+            if String.isEmpty trimmed then
+                ( State state, Nothing )
+            else if atMax then
+                ( State state, Nothing )
+            else if List.member trimmed state.tags then
+                ( State state, Nothing )
+            else
+                ( State
+                    { state
+                        | tags = state.tags ++ [ trimmed ]
+                        , inputValue = ""
+                        , focusedTagIndex = Nothing
+                    }
+                , Just (TagAdded trimmed)
+                )
+
+        RemoveTag index ->
+            removeTagAt index state
+
+        RemoveLast ->
+            let
+                lastIndex =
+                    List.length state.tags - 1
+            in
+            if lastIndex < 0 then
+                ( State state, Nothing )
+            else
+                removeTagAt lastIndex state
+
+        FocusTag index ->
+            ( State { state | focusedTagIndex = Just index }, Nothing )
+
+        ClearFocus ->
+            ( State { state | focusedTagIndex = Nothing }, Nothing )
+
+
+removeTagAt : Int -> StateRecord -> ( State, Maybe OutMsg )
+removeTagAt index state =
+    let
+        tagValue =
+            getTagAt index state.tags
+    in
+    case tagValue of
+        Just val ->
+            ( State
+                { state
+                    | tags = removeAt index state.tags
+                    , focusedTagIndex = Nothing
+                }
+            , Just (TagRemoved val)
+            )
+
+        Nothing ->
+            ( State state, Nothing )
+
+
+getTagAt : Int -> List String -> Maybe String
+getTagAt index list =
+    case list of
+        [] ->
+            Nothing
+
+        x :: rest ->
+            if index == 0 then
+                Just x
+            else
+                getTagAt (index - 1) rest
+
+
+removeAt : Int -> List a -> List a
+removeAt index list =
+    removeAtHelp index list 0
+
+
+removeAtHelp : Int -> List a -> Int -> List a
+removeAtHelp targetIndex list currentIndex =
+    case list of
+        [] ->
+            []
+
+        x :: rest ->
+            if currentIndex == targetIndex then
+                rest
+            else
+                x :: removeAtHelp targetIndex rest (currentIndex + 1)
+
+
+-- QUERIES
+
+
+{-| Get the current list of tags. -}
+tags : State -> List String
+tags (State state) =
+    state.tags
+
+
+{-| Get the current text input value. -}
+inputValue : State -> String
+inputValue (State state) =
+    state.inputValue
+
+
+-- VIEW
+
+
+{-| Render the tags input with tag chips, remove buttons, and a text
+input for adding new tags. Keyboard: Enter adds a tag, Backspace on
+empty input removes the last tag. -}
+view : Config -> ViewConfig msg -> State -> Html.Html msg
+view config viewCfg (State state) =
+    let
+        containerAttrs =
+            [ Attr.id config.id
+            ]
+
+        renderedTags =
+            viewTags config viewCfg state
+
+        inputEl =
+            viewInput config viewCfg state
+
+        children =
+            renderedTags ++ [ inputEl ]
+    in
+    viewCfg.container containerAttrs children
+
+
+viewTags : Config -> ViewConfig msg -> StateRecord -> List (Html.Html msg)
+viewTags config viewCfg state =
+    viewTagsHelp config viewCfg state state.tags 0
+
+
+viewTagsHelp : Config -> ViewConfig msg -> StateRecord -> List String -> Int -> List (Html.Html msg)
+viewTagsHelp config viewCfg state tagList index =
+    case tagList of
+        [] ->
+            []
+
+        tagVal :: rest ->
+            let
+                isFocused =
+                    state.focusedTagIndex == Just index
+
+                removeAttrs =
+                    [ Attr.attribute "aria-label" ("Remove " ++ tagVal)
+                    , Attr.tabindex -1
+                    , if config.disabled then
+                        Attr.class ""
+                      else
+                        Events.onClick (viewCfg.toMsg (RemoveTag index))
+                    ]
+
+                tagAttrs =
+                    [ Attr.tabindex (if isFocused then 0 else -1)
+                    , Events.onClick (viewCfg.toMsg (FocusTag index))
+                    , KeyHandler.preventDefaultOnKeyDown viewCfg.toMsg
+                        [ ( Keys.delete, RemoveTag index )
+                        , ( Keys.backspace, RemoveTag index )
+                        ]
+                    ]
+
+                rendered =
+                    viewCfg.tag tagVal index { isFocused = isFocused } tagAttrs
+            in
+            rendered :: viewCfg.removeButton index removeAttrs :: viewTagsHelp config viewCfg state rest (index + 1)
+
+
+viewInput : Config -> ViewConfig msg -> StateRecord -> Html.Html msg
+viewInput config viewCfg state =
+    let
+        inputAttrs =
+            [ Attr.id (Id.input config.id)
+            , Attr.attribute "aria-label" config.placeholder
+            , Attr.attribute "aria-disabled" (KeyHandler.boolStr config.disabled)
+            , Attr.value state.inputValue
+            , Events.onInput (\val -> viewCfg.toMsg (SetInput val))
+            , inputKeyDown config viewCfg state
+            ]
+    in
+    viewCfg.input inputAttrs
+
+
+inputKeyDown : Config -> ViewConfig msg -> StateRecord -> Html.Attribute msg
+inputKeyDown config viewCfg state =
+    Events.preventDefaultOn "keydown"
+        (Decode.field "keyCode" Decode.int
+            |> Decode.andThen (matchInputKey config viewCfg state)
+        )
+
+
+matchInputKey : Config -> ViewConfig msg -> StateRecord -> Int -> Decode.Decoder ( msg, Bool )
+matchInputKey config viewCfg state keyCode =
+    if keyCode == Keys.enter then
+        Decode.succeed ( viewCfg.toMsg AddTag, True )
+    else if keyCode == Keys.backspace && String.isEmpty state.inputValue then
+        Decode.succeed ( viewCfg.toMsg RemoveLast, True )
+    else
+        Decode.fail "Not a tags input key"
+
+
+-- BUILDER API
+
+
+{-| Opaque attribute for configuring the simple tags input builder. -}
+type SimpleAttribute msg
+    = SimpleAttribute (TagsInputBuilder msg -> TagsInputBuilder msg)
+
+
+{-| Builder record holding all configuration for `simple`. -}
+type alias TagsInputBuilder msg =
+    { id : String
+    , label : String
+    , placeholder : String
+    , maxTags : Maybe Int
+    , disabled : Bool
+    , toMsg : Maybe (Msg -> msg)
+    , renderContainer : Maybe (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg)
+    , renderTag : Maybe (String -> Int -> { isFocused : Bool } -> List (Html.Attribute msg) -> Html.Html msg)
+    , renderInput : Maybe (List (Html.Attribute msg) -> Html.Html msg)
+    , renderRemoveButton : Maybe (Int -> List (Html.Attribute msg) -> Html.Html msg)
+    , htmlAttributes : List (Html.Attribute msg)
+    }
+
+
+{-| Render a tags input with sensible defaults. When `simpleOnMsg` is
+provided the full interactive `view` is used; otherwise a static HTML
+representation is rendered. -}
+simple : String -> String -> List (SimpleAttribute msg) -> State -> Html.Html msg
+simple id label attrs state =
+    let
+        defaultBuilder =
+            { id = id
+            , label = label
+            , placeholder = label
+            , maxTags = Nothing
+            , disabled = False
+            , toMsg = Nothing
+            , renderContainer = Nothing
+            , renderTag = Nothing
+            , renderInput = Nothing
+            , renderRemoveButton = Nothing
+            , htmlAttributes = []
+            }
+
+        builder =
+            List.foldl (\(SimpleAttribute fn) b -> fn b) defaultBuilder attrs
+
+        containerRenderer =
+            Maybe.withDefault (\a c -> Html.div a c) builder.renderContainer
+
+        tagRenderer =
+            Maybe.withDefault
+                (\val _ _ a -> Html.span a [ Html.text val ])
+                builder.renderTag
+
+        inputRenderer =
+            Maybe.withDefault
+                (\a -> Html.input a [])
+                builder.renderInput
+
+        removeButtonRenderer =
+            Maybe.withDefault
+                (\_ a -> Html.button a [ Html.text "\u{00D7}" ])
+                builder.renderRemoveButton
+    in
+    case builder.toMsg of
+        Just wrap ->
+            let
+                config =
+                    { id = builder.id
+                    , placeholder = builder.placeholder
+                    , maxTags = builder.maxTags
+                    , disabled = builder.disabled
+                    }
+
+                viewCfg =
+                    { toMsg = wrap
+                    , container = containerRenderer
+                    , tag = tagRenderer
+                    , input = inputRenderer
+                    , removeButton = removeButtonRenderer
+                    }
+            in
+            view config viewCfg state
+
+        Nothing ->
+            simpleStaticTagsInput builder containerRenderer tagRenderer inputRenderer removeButtonRenderer state
+
+
+simpleStaticTagsInput :
+    TagsInputBuilder msg
+    -> (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg)
+    -> (String -> Int -> { isFocused : Bool } -> List (Html.Attribute msg) -> Html.Html msg)
+    -> (List (Html.Attribute msg) -> Html.Html msg)
+    -> (Int -> List (Html.Attribute msg) -> Html.Html msg)
+    -> State
+    -> Html.Html msg
+simpleStaticTagsInput builder containerRenderer tagRenderer inputRenderer removeButtonRenderer (State state) =
+    let
+        containerAttrs =
+            [ Attr.id builder.id ] ++ builder.htmlAttributes
+
+        renderedTags =
+            staticTagsList builder tagRenderer removeButtonRenderer state state.tags 0
+
+        inputAttrs =
+            [ Attr.id (Id.input builder.id)
+            , Attr.attribute "aria-label" builder.placeholder
+            , Attr.attribute "aria-disabled" (KeyHandler.boolStr builder.disabled)
+            , Attr.value state.inputValue
+            ]
+
+        inputEl =
+            inputRenderer inputAttrs
+
+        children =
+            renderedTags ++ [ inputEl ]
+    in
+    containerRenderer containerAttrs children
+
+
+staticTagsList :
+    TagsInputBuilder msg
+    -> (String -> Int -> { isFocused : Bool } -> List (Html.Attribute msg) -> Html.Html msg)
+    -> (Int -> List (Html.Attribute msg) -> Html.Html msg)
+    -> StateRecord
+    -> List String
+    -> Int
+    -> List (Html.Html msg)
+staticTagsList builder tagRenderer removeButtonRenderer state tagList index =
+    case tagList of
+        [] ->
+            []
+
+        tagVal :: rest ->
+            let
+                isFocused =
+                    state.focusedTagIndex == Just index
+
+                tagAttrs =
+                    [ Attr.tabindex (if isFocused then 0 else -1) ]
+
+                removeAttrs =
+                    [ Attr.attribute "aria-label" ("Remove " ++ tagVal)
+                    , Attr.tabindex -1
+                    ]
+
+                rendered =
+                    tagRenderer tagVal index { isFocused = isFocused } tagAttrs
+            in
+            rendered :: removeButtonRenderer index removeAttrs :: staticTagsList builder tagRenderer removeButtonRenderer state rest (index + 1)
+
+
+{-| Set the placeholder text for the input. -}
+simplePlaceholder : String -> SimpleAttribute msg
+simplePlaceholder p =
+    SimpleAttribute (\b -> { b | placeholder = p })
+
+
+{-| Set the maximum number of tags. -}
+simpleMaxTags : Int -> SimpleAttribute msg
+simpleMaxTags n =
+    SimpleAttribute (\b -> { b | maxTags = Just n })
+
+
+{-| Disable the tags input. -}
+simpleDisabled : SimpleAttribute msg
+simpleDisabled =
+    SimpleAttribute (\b -> { b | disabled = True })
+
+
+{-| Provide a message wrapper to enable interactive behaviour. -}
+simpleOnMsg : (Msg -> msg) -> SimpleAttribute msg
+simpleOnMsg wrap =
+    SimpleAttribute (\b -> { b | toMsg = Just wrap })
+
+
+{-| Override the container renderer. -}
+simpleRenderContainer : (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderContainer fn =
+    SimpleAttribute (\b -> { b | renderContainer = Just fn })
+
+
+{-| Override the tag renderer. -}
+simpleRenderTag : (String -> Int -> { isFocused : Bool } -> List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderTag fn =
+    SimpleAttribute (\b -> { b | renderTag = Just fn })
+
+
+{-| Override the input renderer. -}
+simpleRenderInput : (List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderInput fn =
+    SimpleAttribute (\b -> { b | renderInput = Just fn })
+
+
+{-| Override the remove button renderer. -}
+simpleRenderRemoveButton : (Int -> List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderRemoveButton fn =
+    SimpleAttribute (\b -> { b | renderRemoveButton = Just fn })
+
+
+{-| Add extra HTML attributes to the root element. -}
+simpleHtmlAttributes : List (Html.Attribute msg) -> SimpleAttribute msg
+simpleHtmlAttributes a =
+    SimpleAttribute (\b -> { b | htmlAttributes = b.htmlAttributes ++ a })

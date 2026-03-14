@@ -1,0 +1,354 @@
+module Ui.Switch exposing
+    ( State, Msg(..), OutMsg(..)
+    , Config, ViewConfig
+    , init, update, view
+    , isChecked, toggle
+    , SimpleAttribute
+    , simple
+    , simpleDisabled, simpleOnMsg
+    , simpleRenderSwitch, simpleRenderLabel
+    , simpleHtmlAttributes
+    )
+
+{-| Accessible toggle switch implementing the WAI-ARIA Switch pattern.
+
+Provides a binary on/off control with `role="switch"`, correct
+`aria-checked` state, and keyboard activation via Enter and Space keys.
+
+# State
+@docs State, Msg, OutMsg
+
+# Configuration
+@docs Config, ViewConfig
+
+# TEA
+@docs init, update, view
+
+# Queries and Manipulation
+@docs isChecked, toggle
+-}
+
+import Html
+import Html.Attributes as Attr
+import Html.Events as Events
+import Json.Decode as Decode
+import Ui.Internal.Id as Id
+import Ui.Internal.Keys as Keys
+import Ui.Internal.KeyHandler as KeyHandler
+
+
+-- TYPES
+
+
+{-| Opaque component state. Store in your model. -}
+type State
+    = State StateRecord
+
+
+type alias StateRecord =
+    { checked : Bool
+    }
+
+
+{-| Internal messages. Delegate to `update`.
+
+- `Toggle` — flips the checked state
+- `SetChecked Bool` — sets the checked state to a specific value
+-}
+type Msg
+    = Toggle
+    | SetChecked Bool
+
+
+{-| Meaningful events communicated to the parent when the switch changes.
+
+- `Toggled Bool` — carries the new checked state after a toggle
+-}
+type OutMsg
+    = Toggled Bool
+
+
+{-| Component configuration. Passed to `view` to provide identity and
+accessibility metadata. -}
+type alias Config =
+    { id : String
+    , label : String
+    , disabled : Bool
+    }
+
+
+{-| Rendering configuration. The parent provides functions that produce
+the actual HTML, receiving ARIA attributes to spread onto elements. -}
+type alias ViewConfig msg =
+    { toMsg : Msg -> msg
+    , switch : { isChecked : Bool } -> List (Html.Attribute msg) -> Html.Html msg
+    , label : List (Html.Attribute msg) -> Html.Html msg
+    }
+
+
+-- INIT
+
+
+{-| Initialize switch state with the given checked value. -}
+init : { checked : Bool } -> State
+init opts =
+    State { checked = opts.checked }
+
+
+-- UPDATE
+
+
+{-| Process an internal message. Returns updated state and an optional
+OutMsg when the checked state changes. -}
+update : Msg -> State -> ( State, Maybe OutMsg )
+update msg (State state) =
+    case msg of
+        Toggle ->
+            let
+                newChecked =
+                    not state.checked
+            in
+            ( State { state | checked = newChecked }
+            , Just (Toggled newChecked)
+            )
+
+        SetChecked val ->
+            if val == state.checked then
+                ( State state, Nothing )
+            else
+                ( State { state | checked = val }
+                , Just (Toggled val)
+                )
+
+
+-- QUERIES
+
+
+{-| Query whether the switch is currently checked. -}
+isChecked : State -> Bool
+isChecked (State state) =
+    state.checked
+
+
+{-| Flip the checked state programmatically. -}
+toggle : State -> State
+toggle (State state) =
+    State { state | checked = not state.checked }
+
+
+-- VIEW
+
+
+{-| Render the switch and label with correct ARIA attributes. The switch
+element receives `role="switch"`, `aria-checked`, `aria-labelledby`,
+and keyboard handlers for Enter and Space. -}
+view : Config -> ViewConfig msg -> State -> Html.Html msg
+view config viewCfg (State state) =
+    let
+        labelId =
+            Id.build config.id "label"
+
+        switchId =
+            Id.switch config.id
+
+        labelAttrs =
+            [ Attr.id labelId
+            ]
+
+        switchAttrs =
+            [ Attr.attribute "role" "switch"
+            , Attr.attribute "aria-checked" (KeyHandler.boolStr state.checked)
+            , Attr.attribute "aria-labelledby" labelId
+            , Attr.attribute "aria-disabled" (KeyHandler.boolStr config.disabled)
+            , Attr.id switchId
+            , Attr.tabindex 0
+            , if config.disabled then
+                Attr.class ""
+              else
+                Events.onClick (viewCfg.toMsg Toggle)
+            , if config.disabled then
+                Attr.class ""
+              else
+                KeyHandler.preventDefaultOnKeyDown viewCfg.toMsg
+                    [ ( Keys.enter, Toggle )
+                    , ( Keys.space, Toggle )
+                    ]
+            ]
+    in
+    Html.div []
+        [ viewCfg.label labelAttrs
+        , viewCfg.switch { isChecked = state.checked } switchAttrs
+        ]
+
+
+
+-- SIMPLE BUILDER API
+
+
+{-| Opaque attribute type for the builder-style `simple` API. -}
+type SimpleAttribute msg
+    = SimpleAttribute (SwitchBuilder msg -> SwitchBuilder msg)
+
+
+{-| Builder record holding all configuration for a simple switch. -}
+type alias SwitchBuilder msg =
+    { id : String
+    , label : String
+    , disabled : Bool
+    , toMsg : Maybe (Msg -> msg)
+    , renderSwitch : Maybe ({ isChecked : Bool } -> List (Html.Attribute msg) -> Html.Html msg)
+    , renderLabel : Maybe (List (Html.Attribute msg) -> Html.Html msg)
+    , htmlAttributes : List (Html.Attribute msg)
+    }
+
+
+defaultSwitchBuilder : String -> String -> SwitchBuilder msg
+defaultSwitchBuilder id label =
+    { id = id
+    , label = label
+    , disabled = False
+    , toMsg = Nothing
+    , renderSwitch = Nothing
+    , renderLabel = Nothing
+    , htmlAttributes = []
+    }
+
+
+applySimpleAttr : SimpleAttribute msg -> SwitchBuilder msg -> SwitchBuilder msg
+applySimpleAttr (SimpleAttribute f) builder =
+    f builder
+
+
+{-| Render a switch using the builder API.
+
+The first argument is the component ID. The second is the label text.
+The third is a list of `SimpleAttribute` modifiers. The fourth is the
+component state.
+
+    Ui.Switch.simple "my-switch" "Notifications"
+        [ Ui.Switch.simpleOnMsg SwitchMsg
+        ]
+        model.switchState
+-}
+simple : String -> String -> List (SimpleAttribute msg) -> State -> Html.Html msg
+simple id label attrs state =
+    let
+        builder =
+            List.foldl applySimpleAttr (defaultSwitchBuilder id label) attrs
+    in
+    case builder.toMsg of
+        Nothing ->
+            simpleStaticView builder state
+
+        Just toMsg ->
+            let
+                config =
+                    { id = builder.id
+                    , label = builder.label
+                    , disabled = builder.disabled
+                    }
+
+                defaultSwitch checkedState switchAttrs =
+                    Html.span (switchAttrs ++ builder.htmlAttributes)
+                        [ Html.text
+                            (if checkedState.isChecked then
+                                "On"
+                             else
+                                "Off"
+                            )
+                        ]
+
+                defaultLabel labelAttrs =
+                    Html.span labelAttrs [ Html.text builder.label ]
+
+                switchRenderer =
+                    Maybe.withDefault defaultSwitch builder.renderSwitch
+
+                labelRenderer =
+                    Maybe.withDefault defaultLabel builder.renderLabel
+
+                viewCfg =
+                    { toMsg = toMsg
+                    , switch = switchRenderer
+                    , label = labelRenderer
+                    }
+            in
+            view config viewCfg state
+
+
+simpleStaticView : SwitchBuilder msg -> State -> Html.Html msg
+simpleStaticView builder (State state) =
+    let
+        labelId =
+            Id.build builder.id "label"
+
+        switchId =
+            Id.switch builder.id
+
+        labelAttrs =
+            [ Attr.id labelId ]
+
+        switchAttrs =
+            [ Attr.attribute "role" "switch"
+            , Attr.attribute "aria-checked" (KeyHandler.boolStr state.checked)
+            , Attr.attribute "aria-labelledby" labelId
+            , Attr.attribute "aria-disabled" "true"
+            , Attr.id switchId
+            , Attr.tabindex 0
+            ]
+                ++ builder.htmlAttributes
+
+        defaultLabel labelA =
+            Html.span labelA [ Html.text builder.label ]
+
+        defaultSwitch checkedState switchA =
+            Html.span switchA
+                [ Html.text
+                    (if checkedState.isChecked then
+                        "On"
+                     else
+                        "Off"
+                    )
+                ]
+
+        labelRenderer =
+            Maybe.withDefault defaultLabel builder.renderLabel
+
+        switchRenderer =
+            Maybe.withDefault defaultSwitch builder.renderSwitch
+    in
+    Html.div []
+        [ labelRenderer labelAttrs
+        , switchRenderer { isChecked = state.checked } switchAttrs
+        ]
+
+
+{-| Mark the switch as disabled in the simple API. -}
+simpleDisabled : SimpleAttribute msg
+simpleDisabled =
+    SimpleAttribute (\b -> { b | disabled = True })
+
+
+{-| Set the message wrapper function in the simple API. This is required
+for the switch to be interactive. -}
+simpleOnMsg : (Msg -> msg) -> SimpleAttribute msg
+simpleOnMsg toMsg =
+    SimpleAttribute (\b -> { b | toMsg = Just toMsg })
+
+
+{-| Override the default switch renderer in the simple API. -}
+simpleRenderSwitch : ({ isChecked : Bool } -> List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderSwitch render =
+    SimpleAttribute (\b -> { b | renderSwitch = Just render })
+
+
+{-| Override the default label renderer in the simple API. -}
+simpleRenderLabel : (List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderLabel render =
+    SimpleAttribute (\b -> { b | renderLabel = Just render })
+
+
+{-| Add raw HTML attributes in the simple API. -}
+simpleHtmlAttributes : List (Html.Attribute msg) -> SimpleAttribute msg
+simpleHtmlAttributes htmlAttrs =
+    SimpleAttribute (\b -> { b | htmlAttributes = b.htmlAttributes ++ htmlAttrs })

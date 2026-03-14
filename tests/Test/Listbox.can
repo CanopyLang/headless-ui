@@ -1,0 +1,247 @@
+module Test.Listbox exposing (main)
+
+import Ui.Listbox as Listbox
+import Html
+import Test exposing (Test, describe, test)
+import Expect
+
+
+main : Test
+main =
+    describe "Ui.Listbox"
+        [ initTests
+        , moveTests
+        , selectTests
+        , multiSelectTests
+        , typeaheadTests
+        , queryTests
+        , viewTests
+        , simpleTests
+        ]
+
+
+sampleOptions : List (Listbox.Option String)
+sampleOptions =
+    [ { value = "a", label = "Apple", disabled = False }
+    , { value = "b", label = "Banana", disabled = False }
+    , { value = "c", label = "Cherry", disabled = False }
+    ]
+
+
+sampleConfig : Listbox.Config String
+sampleConfig =
+    { id = "test-listbox"
+    , options = sampleOptions
+    , selectionMode = Listbox.SingleSelect
+    , orientation = Listbox.Vertical
+    , label = "Fruits"
+    }
+
+
+multiConfig : Listbox.Config String
+multiConfig =
+    { sampleConfig | selectionMode = Listbox.MultiSelect }
+
+
+initTests : Test
+initTests =
+    describe "init"
+        [ test "starts with no selection" <| \_ ->
+            Expect.equal (Listbox.selectedValues sampleConfig (Listbox.init sampleConfig)) []
+        , test "activeOption is 0" <| \_ ->
+            Expect.equal (Listbox.activeOption (Listbox.init sampleConfig)) 0
+        ]
+
+
+moveTests : Test
+moveTests =
+    describe "movement"
+        [ test "MoveDown increments" <| \_ ->
+            let
+                ( state, _ ) = Listbox.update sampleConfig Listbox.MoveDown (Listbox.init sampleConfig)
+            in
+            Expect.equal (Listbox.activeOption state) 1
+        , test "MoveDown wraps" <| \_ ->
+            let
+                ( s1, _ ) = Listbox.update sampleConfig Listbox.MoveDown (Listbox.init sampleConfig)
+                ( s2, _ ) = Listbox.update sampleConfig Listbox.MoveDown s1
+                ( s3, _ ) = Listbox.update sampleConfig Listbox.MoveDown s2
+            in
+            Expect.equal (Listbox.activeOption s3) 0
+        , test "MoveUp decrements" <| \_ ->
+            let
+                ( s1, _ ) = Listbox.update sampleConfig Listbox.MoveDown (Listbox.init sampleConfig)
+                ( state, _ ) = Listbox.update sampleConfig Listbox.MoveUp s1
+            in
+            Expect.equal (Listbox.activeOption state) 0
+        , test "MoveUp wraps" <| \_ ->
+            let
+                ( state, _ ) = Listbox.update sampleConfig Listbox.MoveUp (Listbox.init sampleConfig)
+            in
+            Expect.equal (Listbox.activeOption state) 2
+        , test "MoveFirst goes to 0" <| \_ ->
+            let
+                ( s1, _ ) = Listbox.update sampleConfig Listbox.MoveDown (Listbox.init sampleConfig)
+                ( state, _ ) = Listbox.update sampleConfig Listbox.MoveFirst s1
+            in
+            Expect.equal (Listbox.activeOption state) 0
+        , test "MoveLast goes to last" <| \_ ->
+            let
+                ( state, _ ) = Listbox.update sampleConfig Listbox.MoveLast (Listbox.init sampleConfig)
+            in
+            Expect.equal (Listbox.activeOption state) 2
+        ]
+
+
+selectTests : Test
+selectTests =
+    describe "selection"
+        [ test "SelectActive selects active" <| \_ ->
+            let
+                ( state, _ ) = Listbox.update sampleConfig Listbox.SelectActive (Listbox.init sampleConfig)
+            in
+            Expect.equal (Listbox.selectedValues sampleConfig state) [ "a" ]
+        , test "SelectActive produces SelectionChanged" <| \_ ->
+            let
+                ( _, outMsg ) = Listbox.update sampleConfig Listbox.SelectActive (Listbox.init sampleConfig)
+            in
+            Expect.equal outMsg (Just (Listbox.SelectionChanged [ "a" ]))
+        , test "SingleSelect replaces previous" <| \_ ->
+            let
+                ( s1, _ ) = Listbox.update sampleConfig Listbox.SelectActive (Listbox.init sampleConfig)
+                ( s2, _ ) = Listbox.update sampleConfig Listbox.MoveDown s1
+                ( state, _ ) = Listbox.update sampleConfig Listbox.SelectActive s2
+            in
+            Expect.equal (Listbox.selectedValues sampleConfig state) [ "b" ]
+        , test "SetActive sets specific index" <| \_ ->
+            let
+                ( state, _ ) = Listbox.update sampleConfig (Listbox.SetActive 2) (Listbox.init sampleConfig)
+            in
+            Expect.equal (Listbox.activeOption state) 2
+        ]
+
+
+multiSelectTests : Test
+multiSelectTests =
+    describe "multi-select"
+        [ test "ToggleActive toggles" <| \_ ->
+            let
+                ( state, _ ) = Listbox.update multiConfig Listbox.ToggleActive (Listbox.init multiConfig)
+            in
+            Expect.equal (Listbox.selectedValues multiConfig state) [ "a" ]
+        , test "ToggleActive toggles off" <| \_ ->
+            let
+                ( s1, _ ) = Listbox.update multiConfig Listbox.ToggleActive (Listbox.init multiConfig)
+                ( state, _ ) = Listbox.update multiConfig Listbox.ToggleActive s1
+            in
+            Expect.equal (Listbox.selectedValues multiConfig state) []
+        , test "multiple selections" <| \_ ->
+            let
+                ( s1, _ ) = Listbox.update multiConfig Listbox.ToggleActive (Listbox.init multiConfig)
+                ( s2, _ ) = Listbox.update multiConfig Listbox.MoveDown s1
+                ( state, _ ) = Listbox.update multiConfig Listbox.ToggleActive s2
+            in
+            Expect.equal (Listbox.selectedValues multiConfig state) [ "a", "b" ]
+        ]
+
+
+typeaheadTests : Test
+typeaheadTests =
+    describe "typeahead"
+        [ test "TypeChar finds match" <| \_ ->
+            let
+                ( state, _ ) = Listbox.update sampleConfig (Listbox.TypeChar "b") (Listbox.init sampleConfig)
+            in
+            Expect.equal (Listbox.activeOption state) 1
+        , test "TypeChar no match keeps current" <| \_ ->
+            let
+                ( state, _ ) = Listbox.update sampleConfig (Listbox.TypeChar "z") (Listbox.init sampleConfig)
+            in
+            Expect.equal (Listbox.activeOption state) 0
+        ]
+
+
+queryTests : Test
+queryTests =
+    describe "queries"
+        [ test "selectedValues returns list" <| \_ ->
+            let
+                ( s1, _ ) = Listbox.update multiConfig Listbox.ToggleActive (Listbox.init multiConfig)
+                ( s2, _ ) = Listbox.update multiConfig Listbox.MoveDown s1
+                ( state, _ ) = Listbox.update multiConfig Listbox.ToggleActive s2
+            in
+            Expect.equal (Listbox.selectedValues multiConfig state) [ "a", "b" ]
+        ]
+
+
+sampleViewCfg : Listbox.ViewConfig String String
+sampleViewCfg =
+    { toMsg = \_ -> "msg"
+    , listbox = \attrs children -> Html.ul attrs children
+    , option = \opt state attrs -> Html.li attrs [ Html.text opt.label ]
+    }
+
+
+viewTests : Test
+viewTests =
+    describe "view"
+        [ test "view renders" <| \_ ->
+            let
+                _ = Listbox.view sampleConfig sampleViewCfg (Listbox.init sampleConfig)
+            in
+            Expect.pass
+        , test "view with selection renders" <| \_ ->
+            let
+                ( state, _ ) = Listbox.update sampleConfig Listbox.SelectActive (Listbox.init sampleConfig)
+                _ = Listbox.view sampleConfig sampleViewCfg state
+            in
+            Expect.pass
+        , test "MultiSelect view renders" <| \_ ->
+            let
+                ( s1, _ ) = Listbox.update multiConfig Listbox.ToggleActive (Listbox.init multiConfig)
+                ( state, _ ) = Listbox.update multiConfig Listbox.MoveDown s1
+                _ = Listbox.view multiConfig sampleViewCfg state
+            in
+            Expect.pass
+        ]
+
+
+simpleTests : Test
+simpleTests =
+    describe "simple"
+        [ test "simple renders static (no toMsg)" <| \_ ->
+            let
+                state = Listbox.init sampleConfig
+                _ = Listbox.simple "test-listbox" "Fruits"
+                        [ Listbox.simpleOption "a" "Apple"
+                        , Listbox.simpleOption "b" "Banana"
+                        ]
+                        state
+            in
+            Expect.pass
+        , test "simple renders with onMsg" <| \_ ->
+            let
+                state = Listbox.init sampleConfig
+                _ = Listbox.simple "test-listbox" "Fruits"
+                        [ Listbox.simpleOption "a" "Apple"
+                        , Listbox.simpleOption "b" "Banana"
+                        , Listbox.simpleOnMsg identity
+                        ]
+                        state
+            in
+            Expect.pass
+        , test "simple with attributes" <| \_ ->
+            let
+                state = Listbox.init sampleConfig
+                _ = Listbox.simple "test-listbox" "Fruits"
+                        [ Listbox.simpleOption "a" "Apple"
+                        , Listbox.simpleOption "b" "Banana"
+                        , Listbox.simpleOptionDisabled "c" "Cherry"
+                        , Listbox.simpleSelectionMode Listbox.MultiSelect
+                        , Listbox.simpleOrientation Listbox.Horizontal
+                        , Listbox.simpleOnMsg identity
+                        ]
+                        state
+            in
+            Expect.pass
+        ]

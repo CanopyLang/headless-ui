@@ -14,6 +14,7 @@ main =
         , queryTests
         , setActiveTabTests
         , viewTests
+        , simpleTests
         ]
 
 
@@ -187,3 +188,41 @@ sampleViewCfg =
     , panel = \tabItem state attrs -> Html.div attrs [ Html.text tabItem.id ]
     , panelContent = \tabKey -> Html.text tabKey
     }
+
+
+simpleTests : Test
+simpleTests =
+    describe "simple"
+        [ test "simple with tabs" <| \_ ->
+            let
+                state = Tabs.init sampleConfig
+                _ = Tabs.simple "test-tabs"
+                        [ Tabs.tab "Tab 1" (Html.text "Content 1")
+                        , Tabs.tab "Tab 2" (Html.text "Content 2")
+                        , Tabs.simpleOnMsg (\_ -> "msg")
+                        ]
+                        state
+            in
+            Expect.pass
+        , test "simple static" <| \_ ->
+            let
+                state = Tabs.init sampleConfig
+                _ = Tabs.simple "test-tabs"
+                        [ Tabs.tab "One" (Html.text "1")
+                        ]
+                        state
+            in
+            Expect.pass
+        , test "simple vertical manual" <| \_ ->
+            let
+                state = Tabs.init sampleConfig
+                _ = Tabs.simple "test-tabs"
+                        [ Tabs.tab "A" (Html.text "a")
+                        , Tabs.simpleVertical
+                        , Tabs.simpleManual
+                        , Tabs.simpleOnMsg (\_ -> "msg")
+                        ]
+                        state
+            in
+            Expect.pass
+        ]

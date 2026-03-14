@@ -1,0 +1,338 @@
+module Ui.HoverCard exposing
+    ( State, Msg(..), OutMsg(..)
+    , Config, ViewConfig
+    , init, update, view
+    , isOpen
+    , SimpleAttribute
+    , simple
+    , simpleTrigger, simpleContent, simpleNoCloseOnEscape
+    , simpleOnMsg
+    , simpleRenderTrigger, simpleRenderContent
+    , simpleHtmlAttributes
+    )
+
+{-| Hover-triggered floating content card with interactive elements.
+
+Unlike Tooltip (which is text-only and uses `role="tooltip"`), HoverCard
+uses `role="dialog"` because its content can contain interactive elements
+such as links and buttons. Opens on hover and focus, closes on blur,
+mouse leave, and optionally Escape.
+
+# State
+@docs State, Msg, OutMsg
+
+# Configuration
+@docs Config, ViewConfig
+
+# TEA
+@docs init, update, view
+
+# Queries
+@docs isOpen
+-}
+
+import Html
+import Html.Attributes as Attr
+import Html.Events as Events
+import Json.Decode as Decode
+import Ui.Internal.Id as Id
+import Ui.Internal.Keys as Keys
+import Ui.Internal.KeyHandler as KeyHandler
+
+
+-- TYPES
+
+
+{-| Opaque component state. Store in your model. -}
+type State
+    = State StateRecord
+
+
+type alias StateRecord =
+    { isOpen : Bool
+    , configId : String
+    , closeOnEscape : Bool
+    }
+
+
+{-| Internal messages. Delegate to `update`.
+
+- `Show` — opens the hover card
+- `Hide` — closes the hover card
+- `DismissEscape` — closes if `closeOnEscape` is enabled
+-}
+type Msg
+    = Show
+    | Hide
+    | DismissEscape
+
+
+{-| Meaningful events communicated to the parent. -}
+type OutMsg
+    = Opened
+    | Closed
+
+
+{-| Component configuration. -}
+type alias Config =
+    { id : String
+    , closeOnEscape : Bool
+    }
+
+
+{-| Rendering configuration. -}
+type alias ViewConfig msg =
+    { toMsg : Msg -> msg
+    , trigger : List (Html.Attribute msg) -> Html.Html msg
+    , content : List (Html.Attribute msg) -> Html.Html msg
+    }
+
+
+-- INIT
+
+
+{-| Initialize hover card state. The card starts closed. -}
+init : Config -> State
+init config =
+    State
+        { isOpen = False
+        , configId = config.id
+        , closeOnEscape = config.closeOnEscape
+        }
+
+
+-- UPDATE
+
+
+{-| Process an internal message. Returns updated state and an optional
+OutMsg when the hover card opens or closes. -}
+update : Msg -> State -> ( State, Maybe OutMsg )
+update msg (State state) =
+    case msg of
+        Show ->
+            if state.isOpen then
+                ( State state, Nothing )
+            else
+                ( State { state | isOpen = True }, Just Opened )
+
+        Hide ->
+            if state.isOpen then
+                ( State { state | isOpen = False }, Just Closed )
+            else
+                ( State state, Nothing )
+
+        DismissEscape ->
+            if state.closeOnEscape && state.isOpen then
+                ( State { state | isOpen = False }, Just Closed )
+            else
+                ( State state, Nothing )
+
+
+-- QUERIES
+
+
+{-| Query whether the hover card is currently visible. -}
+isOpen : State -> Bool
+isOpen (State state) =
+    state.isOpen
+
+
+-- VIEW
+
+
+{-| Render the hover card trigger and content with correct ARIA attributes.
+The trigger receives hover and focus handlers plus `aria-haspopup` and
+`aria-expanded`. The content uses `role="dialog"` and also receives
+hover handlers so hovering the card itself keeps it open. -}
+view : Config -> ViewConfig msg -> State -> Html.Html msg
+view config viewCfg (State state) =
+    let
+        contentId =
+            Id.content config.id
+
+        triggerId =
+            Id.trigger config.id
+
+        triggerAttrs =
+            [ Attr.id triggerId
+            , Attr.attribute "aria-haspopup" "dialog"
+            , Attr.attribute "aria-expanded" (KeyHandler.boolStr state.isOpen)
+            , Events.onMouseEnter (viewCfg.toMsg Show)
+            , Events.onMouseLeave (viewCfg.toMsg Hide)
+            , Events.onFocus (viewCfg.toMsg Show)
+            , Events.onBlur (viewCfg.toMsg Hide)
+            ]
+
+        contentAttrs =
+            [ Attr.attribute "role" "dialog"
+            , Attr.id contentId
+            , Attr.attribute "aria-labelledby" triggerId
+            , Events.onMouseEnter (viewCfg.toMsg Show)
+            , Events.onMouseLeave (viewCfg.toMsg Hide)
+            , if state.isOpen then
+                Attr.style "display" "block"
+              else
+                Attr.style "display" "none"
+            , escapeHandler viewCfg state
+            ]
+    in
+    Html.div []
+        [ viewCfg.trigger triggerAttrs
+        , viewCfg.content contentAttrs
+        ]
+
+
+escapeHandler : ViewConfig msg -> StateRecord -> Html.Attribute msg
+escapeHandler viewCfg state =
+    if state.closeOnEscape then
+        KeyHandler.preventDefaultOnKeyDown viewCfg.toMsg
+            [ ( Keys.escape, DismissEscape ) ]
+    else
+        Attr.class ""
+
+
+-- BUILDER API
+
+
+{-| Opaque attribute for configuring the simple hover card builder. -}
+type SimpleAttribute msg
+    = SimpleAttribute (HoverCardBuilder msg -> HoverCardBuilder msg)
+
+
+{-| Builder record holding all configuration for `simple`. -}
+type alias HoverCardBuilder msg =
+    { id : String
+    , triggerContent : Maybe (Html.Html msg)
+    , cardContent : Maybe (Html.Html msg)
+    , closeOnEscape : Bool
+    , toMsg : Maybe (Msg -> msg)
+    , renderTrigger : Maybe (List (Html.Attribute msg) -> Html.Html msg)
+    , renderContent : Maybe (List (Html.Attribute msg) -> Html.Html msg)
+    , htmlAttributes : List (Html.Attribute msg)
+    }
+
+
+{-| Render a hover card with sensible defaults. Provide an `id`, a
+list of `SimpleAttribute`s, and the current `State`. When `simpleOnMsg`
+is provided the full interactive `view` is used; otherwise a static
+HTML representation is rendered. -}
+simple : String -> List (SimpleAttribute msg) -> State -> Html.Html msg
+simple id attrs state =
+    let
+        defaultBuilder =
+            { id = id
+            , triggerContent = Nothing
+            , cardContent = Nothing
+            , closeOnEscape = True
+            , toMsg = Nothing
+            , renderTrigger = Nothing
+            , renderContent = Nothing
+            , htmlAttributes = []
+            }
+
+        builder =
+            List.foldl (\(SimpleAttribute fn) b -> fn b) defaultBuilder attrs
+
+        triggerContentHtml =
+            Maybe.withDefault (Html.text "") builder.triggerContent
+
+        cardContentHtml =
+            Maybe.withDefault (Html.text "") builder.cardContent
+
+        triggerRenderer =
+            Maybe.withDefault
+                (\a -> Html.span a [ triggerContentHtml ])
+                builder.renderTrigger
+
+        contentRenderer =
+            Maybe.withDefault
+                (\a -> Html.div a [ cardContentHtml ])
+                builder.renderContent
+    in
+    case builder.toMsg of
+        Just wrap ->
+            let
+                config =
+                    { id = builder.id
+                    , closeOnEscape = builder.closeOnEscape
+                    }
+
+                viewCfg =
+                    { toMsg = wrap
+                    , trigger = triggerRenderer
+                    , content = contentRenderer
+                    }
+            in
+            view config viewCfg state
+
+        Nothing ->
+            simpleStaticHoverCard builder triggerRenderer contentRenderer state
+
+
+simpleStaticHoverCard :
+    HoverCardBuilder msg
+    -> (List (Html.Attribute msg) -> Html.Html msg)
+    -> (List (Html.Attribute msg) -> Html.Html msg)
+    -> State
+    -> Html.Html msg
+simpleStaticHoverCard builder triggerRenderer contentRenderer (State state) =
+    let
+        triggerAttrs =
+            [ Attr.id (Id.trigger builder.id)
+            , Attr.attribute "aria-haspopup" "dialog"
+            , Attr.attribute "aria-expanded" (KeyHandler.boolStr state.isOpen)
+            ]
+
+        contentAttrs =
+            [ Attr.attribute "role" "dialog"
+            , Attr.id (Id.content builder.id)
+            , Attr.attribute "aria-labelledby" (Id.trigger builder.id)
+            , Attr.style "display" "none"
+            ]
+    in
+    Html.div builder.htmlAttributes
+        [ triggerRenderer triggerAttrs
+        , contentRenderer contentAttrs
+        ]
+
+
+{-| Set the trigger content. -}
+simpleTrigger : Html.Html msg -> SimpleAttribute msg
+simpleTrigger content =
+    SimpleAttribute (\b -> { b | triggerContent = Just content })
+
+
+{-| Set the card content. -}
+simpleContent : Html.Html msg -> SimpleAttribute msg
+simpleContent content =
+    SimpleAttribute (\b -> { b | cardContent = Just content })
+
+
+{-| Disable closing the card on Escape key. -}
+simpleNoCloseOnEscape : SimpleAttribute msg
+simpleNoCloseOnEscape =
+    SimpleAttribute (\b -> { b | closeOnEscape = False })
+
+
+{-| Provide a message wrapper to enable interactive behaviour. -}
+simpleOnMsg : (Msg -> msg) -> SimpleAttribute msg
+simpleOnMsg wrap =
+    SimpleAttribute (\b -> { b | toMsg = Just wrap })
+
+
+{-| Override the trigger renderer. -}
+simpleRenderTrigger : (List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderTrigger fn =
+    SimpleAttribute (\b -> { b | renderTrigger = Just fn })
+
+
+{-| Override the content renderer. -}
+simpleRenderContent : (List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderContent fn =
+    SimpleAttribute (\b -> { b | renderContent = Just fn })
+
+
+{-| Add extra HTML attributes to the root element. -}
+simpleHtmlAttributes : List (Html.Attribute msg) -> SimpleAttribute msg
+simpleHtmlAttributes a =
+    SimpleAttribute (\b -> { b | htmlAttributes = b.htmlAttributes ++ a })

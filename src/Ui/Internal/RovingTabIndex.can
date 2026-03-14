@@ -1,0 +1,77 @@
+module Ui.Internal.RovingTabIndex exposing
+    ( Orientation(..)
+    , attrs
+    , keyBindings
+    )
+
+{-| Roving tabindex pattern used by composite widgets (Tabs, Menu,
+RadioGroup, Toolbar) where a single container manages focus among
+its children.
+
+Only the currently focused item has `tabindex="0"`; all others have
+`tabindex="-1"`. Arrow keys move focus between items, with
+orientation controlling which arrows apply.
+
+# Types
+@docs Orientation
+
+# Attributes
+@docs attrs
+
+# Key Bindings
+@docs keyBindings
+-}
+
+import Html
+import Html.Attributes as Attr
+import Ui.Internal.Keys as Keys
+
+
+{-| Navigation orientation for arrow key mapping. -}
+type Orientation
+    = Horizontal
+    | Vertical
+    | Both
+
+
+{-| Generate tabindex and id attributes for a roving tabindex item.
+The focused item receives `tabindex 0`, all others receive `tabindex -1`. -}
+attrs : { isFocused : Bool, id : String } -> List (Html.Attribute msg)
+attrs config =
+    [ Attr.tabindex (if config.isFocused then 0 else -1)
+    , Attr.id config.id
+    ]
+
+
+{-| Generate key code bindings for directional navigation based on
+orientation. Horizontal uses Left/Right, Vertical uses Up/Down,
+Both uses all four arrows. Home and End are always included. -}
+keyBindings :
+    Orientation
+    -> { onPrev : msg, onNext : msg, onFirst : msg, onLast : msg }
+    -> List ( Int, msg )
+keyBindings orientation msgs =
+    let
+        arrowBindings =
+            case orientation of
+                Horizontal ->
+                    [ ( Keys.arrowLeft, msgs.onPrev )
+                    , ( Keys.arrowRight, msgs.onNext )
+                    ]
+
+                Vertical ->
+                    [ ( Keys.arrowUp, msgs.onPrev )
+                    , ( Keys.arrowDown, msgs.onNext )
+                    ]
+
+                Both ->
+                    [ ( Keys.arrowLeft, msgs.onPrev )
+                    , ( Keys.arrowRight, msgs.onNext )
+                    , ( Keys.arrowUp, msgs.onPrev )
+                    , ( Keys.arrowDown, msgs.onNext )
+                    ]
+    in
+    arrowBindings
+        ++ [ ( Keys.home, msgs.onFirst )
+           , ( Keys.end, msgs.onLast )
+           ]

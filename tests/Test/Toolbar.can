@@ -1,0 +1,169 @@
+module Test.Toolbar exposing (main)
+
+import Ui.Toolbar as Toolbar
+import Html
+import Test exposing (Test, describe, test)
+import Expect
+
+
+main : Test
+main =
+    describe "Ui.Toolbar"
+        [ initTests
+        , updateTests
+        , viewTests
+        , simpleTests
+        ]
+
+
+sampleItems : List Toolbar.ToolItem
+sampleItems =
+    [ Toolbar.Tool { id = "bold", label = "Bold", disabled = False }
+    , Toolbar.Tool { id = "italic", label = "Italic", disabled = False }
+    , Toolbar.ToolSeparator
+    , Toolbar.Tool { id = "link", label = "Link", disabled = False }
+    ]
+
+
+sampleConfig : Toolbar.Config
+sampleConfig =
+    { id = "test-toolbar"
+    , items = sampleItems
+    , orientation = Toolbar.Horizontal
+    }
+
+
+initTests : Test
+initTests =
+    describe "init"
+        [ test "starts with focusedIndex 0" <| \_ ->
+            Expect.equal (Toolbar.focusedIndex (Toolbar.init sampleConfig)) 0
+        ]
+
+
+updateTests : Test
+updateTests =
+    describe "update"
+        [ test "ActivateItem produces ItemActivated" <| \_ ->
+            let
+                ( _, outMsg ) = Toolbar.update (Toolbar.ActivateItem "bold") (Toolbar.init sampleConfig)
+            in
+            Expect.equal outMsg (Just (Toolbar.ItemActivated "bold"))
+        , test "MoveNext increments focusedIndex" <| \_ ->
+            let
+                ( state, _ ) = Toolbar.update Toolbar.MoveNext (Toolbar.init sampleConfig)
+            in
+            Expect.equal (Toolbar.focusedIndex state) 1
+        , test "MoveNext wraps around" <| \_ ->
+            let
+                ( s1, _ ) = Toolbar.update Toolbar.MoveNext (Toolbar.init sampleConfig)
+                ( s2, _ ) = Toolbar.update Toolbar.MoveNext s1
+                ( s3, _ ) = Toolbar.update Toolbar.MoveNext s2
+            in
+            Expect.equal (Toolbar.focusedIndex s3) 0
+        , test "MovePrev decrements focusedIndex" <| \_ ->
+            let
+                ( s1, _ ) = Toolbar.update Toolbar.MoveNext (Toolbar.init sampleConfig)
+                ( state, _ ) = Toolbar.update Toolbar.MovePrev s1
+            in
+            Expect.equal (Toolbar.focusedIndex state) 0
+        , test "MovePrev wraps from first to last" <| \_ ->
+            let
+                ( state, _ ) = Toolbar.update Toolbar.MovePrev (Toolbar.init sampleConfig)
+            in
+            Expect.equal (Toolbar.focusedIndex state) 2
+        , test "MoveFirst goes to 0" <| \_ ->
+            let
+                ( s1, _ ) = Toolbar.update Toolbar.MoveNext (Toolbar.init sampleConfig)
+                ( state, _ ) = Toolbar.update Toolbar.MoveFirst s1
+            in
+            Expect.equal (Toolbar.focusedIndex state) 0
+        , test "MoveLast goes to last tool index" <| \_ ->
+            let
+                ( state, _ ) = Toolbar.update Toolbar.MoveLast (Toolbar.init sampleConfig)
+            in
+            Expect.equal (Toolbar.focusedIndex state) 2
+        , test "FocusItem sets index" <| \_ ->
+            let
+                ( state, _ ) = Toolbar.update (Toolbar.FocusItem 2) (Toolbar.init sampleConfig)
+            in
+            Expect.equal (Toolbar.focusedIndex state) 2
+        ]
+
+
+viewTests : Test
+viewTests =
+    describe "view"
+        [ test "horizontal toolbar renders" <| \_ ->
+            let
+                _ = Toolbar.view sampleConfig sampleViewCfg (Toolbar.init sampleConfig)
+            in
+            Expect.pass
+        , test "vertical toolbar renders" <| \_ ->
+            let
+                config = { sampleConfig | orientation = Toolbar.Vertical }
+                _ = Toolbar.view config sampleViewCfg (Toolbar.init config)
+            in
+            Expect.pass
+        , test "toolbar with separators renders" <| \_ ->
+            let
+                _ = Toolbar.view sampleConfig sampleViewCfg (Toolbar.init sampleConfig)
+            in
+            Expect.pass
+        , test "empty toolbar renders" <| \_ ->
+            let
+                config = { sampleConfig | items = [] }
+                _ = Toolbar.view config sampleViewCfg (Toolbar.init config)
+            in
+            Expect.pass
+        ]
+
+
+sampleViewCfg : Toolbar.ViewConfig String
+sampleViewCfg =
+    { toMsg = \_ -> "msg"
+    , toolbar = \attrs children -> Html.div attrs children
+    , item = \toolItem state attrs -> Html.button attrs [ Html.text "tool" ]
+    , separator = Html.hr [] []
+    }
+
+
+simpleTests : Test
+simpleTests =
+    describe "simple"
+        [ test "simple renders static (no toMsg)" <| \_ ->
+            let
+                state = Toolbar.init sampleConfig
+                _ = Toolbar.simple "test-toolbar"
+                        [ Toolbar.simpleTool "bold" "Bold"
+                        , Toolbar.simpleTool "italic" "Italic"
+                        ]
+                        state
+            in
+            Expect.pass
+        , test "simple renders with onMsg" <| \_ ->
+            let
+                state = Toolbar.init sampleConfig
+                _ = Toolbar.simple "test-toolbar"
+                        [ Toolbar.simpleTool "bold" "Bold"
+                        , Toolbar.simpleTool "italic" "Italic"
+                        , Toolbar.simpleOnMsg identity
+                        ]
+                        state
+            in
+            Expect.pass
+        , test "simple with attributes" <| \_ ->
+            let
+                state = Toolbar.init sampleConfig
+                _ = Toolbar.simple "test-toolbar"
+                        [ Toolbar.simpleTool "bold" "Bold"
+                        , Toolbar.simpleToolDisabled "italic" "Italic"
+                        , Toolbar.simpleSeparator
+                        , Toolbar.simpleTool "link" "Link"
+                        , Toolbar.simpleOrientation Toolbar.Vertical
+                        , Toolbar.simpleOnMsg identity
+                        ]
+                        state
+            in
+            Expect.pass
+        ]

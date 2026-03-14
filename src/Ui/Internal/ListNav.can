@@ -1,0 +1,116 @@
+module Ui.Internal.ListNav exposing
+    ( findPrev, findNext
+    , firstElement, lastElement
+    , wrapIndex, getAt
+    )
+
+{-| List navigation utilities shared by components that implement
+arrow-key cycling through ordered items (Tabs, Accordion, Select, Menu).
+
+Handles wrap-around behavior: navigating past the last item wraps to
+the first, and vice versa.
+
+# String-Based Navigation
+@docs findPrev, findNext
+
+# List Accessors
+@docs firstElement, lastElement
+
+# Index-Based Navigation
+@docs wrapIndex, getAt
+-}
+
+
+{-| Find the previous item in a list of IDs, wrapping from the first
+to the last. Returns the current ID if the list is empty or the
+current ID is not found. -}
+findPrev : String -> List String -> String
+findPrev current ids =
+    findPrevHelp current ids (lastElement ids |> Maybe.withDefault current)
+
+
+findPrevHelp : String -> List String -> String -> String
+findPrevHelp current ids fallback =
+    case ids of
+        [] ->
+            fallback
+
+        [ x ] ->
+            if x == current then fallback else x
+
+        x :: y :: rest ->
+            if y == current then
+                x
+            else
+                findPrevHelp current (y :: rest) fallback
+
+
+{-| Find the next item in a list of IDs, wrapping from the last
+to the first. Returns the current ID if the list is empty or the
+current ID is not found. -}
+findNext : String -> List String -> String
+findNext current ids =
+    findNextHelp current ids (firstElement ids |> Maybe.withDefault current)
+
+
+findNextHelp : String -> List String -> String -> String
+findNextHelp current ids wrapTarget =
+    case ids of
+        [] ->
+            current
+
+        [ x ] ->
+            if x == current then
+                wrapTarget
+            else
+                current
+
+        x :: y :: rest ->
+            if x == current then
+                y
+            else
+                findNextHelp current (y :: rest) wrapTarget
+
+
+{-| Get the first element of a list, if non-empty. -}
+firstElement : List a -> Maybe a
+firstElement list =
+    List.head list
+
+
+{-| Get the last element of a list, if non-empty. -}
+lastElement : List a -> Maybe a
+lastElement list =
+    case list of
+        [] ->
+            Nothing
+
+        [ x ] ->
+            Just x
+
+        _ :: rest ->
+            lastElement rest
+
+
+{-| Wrap an index after applying a delta, staying within `[0, count)`.
+Returns 0 when count is zero. -}
+wrapIndex : Int -> Int -> Int -> Int
+wrapIndex current delta count =
+    if count <= 0 then
+        0
+    else
+        modBy count (current + delta + count)
+
+
+{-| Get the element at a given index, if it exists. -}
+getAt : Int -> List a -> Maybe a
+getAt index list =
+    case list of
+        [] ->
+            Nothing
+
+        x :: rest ->
+            if index == 0 then
+                Just x
+            else
+                getAt (index - 1) rest

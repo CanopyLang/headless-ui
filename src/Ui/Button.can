@@ -1,0 +1,289 @@
+module Ui.Button exposing
+    ( Attribute
+    , view
+    , disabled, loading, pressed, expanded
+    , ariaLabel, ariaControls
+    , SimpleAttribute
+    , simple
+    , simpleDisabled, simpleLoading, simpleOnClick, simpleId
+    , simplePressed, simpleExpanded, simpleAriaLabel, simpleAriaControls
+    , simpleHtmlAttributes
+    )
+
+{-| Stateless accessible button component implementing WAI-ARIA button
+semantics.
+
+Accepts a list of semantic `Attribute` modifiers that get resolved into
+the correct ARIA attributes. The component always applies `role="button"`
+and handles the interaction between `disabled` and `loading` states
+(both suppress user interaction).
+
+# Attribute Type
+@docs Attribute
+
+# View
+@docs view
+
+# Modifiers
+@docs disabled, loading, pressed, expanded, ariaLabel, ariaControls
+-}
+
+import Html
+import Html.Attributes as Attr
+import Html.Events as Events
+import Ui.Internal.KeyHandler as KeyHandler
+
+
+-- TYPES
+
+
+{-| Semantic attributes for configuring button ARIA behavior. -}
+type Attribute msg
+    = Disabled
+    | Loading
+    | Pressed Bool
+    | Expanded Bool
+    | AriaLabel String
+    | AriaControls String
+    | HtmlAttr (Html.Attribute msg)
+
+
+-- CONSTRUCTORS
+
+
+{-| Mark the button as disabled. Adds `aria-disabled="true"` and the
+native `disabled` property. -}
+disabled : Attribute msg
+disabled =
+    Disabled
+
+
+{-| Mark the button as loading. Adds `aria-busy="true"` and disables
+the button to prevent duplicate submissions. -}
+loading : Attribute msg
+loading =
+    Loading
+
+
+{-| Indicate whether the button is pressed (toggle button pattern).
+Adds `aria-pressed` with the given boolean value. -}
+pressed : Bool -> Attribute msg
+pressed b =
+    Pressed b
+
+
+{-| Indicate whether an associated expandable region is currently
+expanded. Adds `aria-expanded` with the given boolean value. -}
+expanded : Bool -> Attribute msg
+expanded b =
+    Expanded b
+
+
+{-| Set the accessible label for the button via `aria-label`. Use this
+when the button text alone does not convey its purpose (e.g., icon-only
+buttons). -}
+ariaLabel : String -> Attribute msg
+ariaLabel s =
+    AriaLabel s
+
+
+{-| Associate the button with the element it controls via
+`aria-controls`. The string should be the ID of the controlled
+element. -}
+ariaControls : String -> Attribute msg
+ariaControls s =
+    AriaControls s
+
+
+-- VIEW
+
+
+{-| Render an accessible button element.
+
+The first argument is a list of semantic `Attribute` modifiers. The
+second is a list of raw `Html.Attribute` values for additional HTML
+attributes (event handlers, classes, styles). The third is the button
+content.
+
+    Ui.Button.view
+        [ Ui.Button.pressed True
+        , Ui.Button.ariaLabel "Toggle sidebar"
+        ]
+        [ Events.onClick ToggleSidebar ]
+        [ Html.text "Toggle" ]
+-}
+view : List (Attribute msg) -> List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg
+view attrs rawAttrs children =
+    Html.button
+        ([ Attr.attribute "role" "button" ]
+            ++ resolveAttrs attrs
+            ++ rawAttrs
+        )
+        children
+
+
+-- HELPERS
+
+
+resolveAttrs : List (Attribute msg) -> List (Html.Attribute msg)
+resolveAttrs attrs =
+    List.concatMap resolveAttr attrs
+
+
+resolveAttr : Attribute msg -> List (Html.Attribute msg)
+resolveAttr attr =
+    case attr of
+        Disabled ->
+            [ Attr.attribute "aria-disabled" "true"
+            , Attr.disabled True
+            ]
+
+        Loading ->
+            [ Attr.attribute "aria-busy" "true"
+            , Attr.disabled True
+            ]
+
+        Pressed b ->
+            [ Attr.attribute "aria-pressed" (KeyHandler.boolStr b) ]
+
+        Expanded b ->
+            [ Attr.attribute "aria-expanded" (KeyHandler.boolStr b) ]
+
+        AriaLabel s ->
+            [ Attr.attribute "aria-label" s ]
+
+        AriaControls s ->
+            [ Attr.attribute "aria-controls" s ]
+
+        HtmlAttr a ->
+            [ a ]
+
+
+
+-- SIMPLE BUILDER API
+
+
+{-| Opaque attribute type for the builder-style `simple` API. -}
+type SimpleAttribute msg
+    = SimpleAttribute (ButtonBuilder msg -> ButtonBuilder msg)
+
+
+{-| Builder record holding all configuration for a simple button. -}
+type alias ButtonBuilder msg =
+    { label : String
+    , isDisabled : Bool
+    , isLoading : Bool
+    , pressed : Maybe Bool
+    , expanded : Maybe Bool
+    , ariaLabel : Maybe String
+    , ariaControls : Maybe String
+    , onClick : Maybe msg
+    , id : Maybe String
+    , htmlAttributes : List (Html.Attribute msg)
+    }
+
+
+defaultButtonBuilder : String -> ButtonBuilder msg
+defaultButtonBuilder label =
+    { label = label
+    , isDisabled = False
+    , isLoading = False
+    , pressed = Nothing
+    , expanded = Nothing
+    , ariaLabel = Nothing
+    , ariaControls = Nothing
+    , onClick = Nothing
+    , id = Nothing
+    , htmlAttributes = []
+    }
+
+
+{-| Render a button using the builder API.
+
+The first argument is the button label text. The second is a list of
+`SimpleAttribute` modifiers.
+
+    Ui.Button.simple "Save"
+        [ Ui.Button.simpleOnClick SaveClicked
+        , Ui.Button.simpleDisabled
+        ]
+-}
+simple : String -> List (SimpleAttribute msg) -> Html.Html msg
+simple label attrs =
+    let
+        builder =
+            List.foldl applySimpleAttr (defaultButtonBuilder label) attrs
+
+        semanticAttrs =
+            (if builder.isDisabled then [ disabled ] else [])
+                ++ (if builder.isLoading then [ loading ] else [])
+                ++ (Maybe.map (\b -> [ pressed b ]) builder.pressed |> Maybe.withDefault [])
+                ++ (Maybe.map (\b -> [ expanded b ]) builder.expanded |> Maybe.withDefault [])
+                ++ (Maybe.map (\s -> [ ariaLabel s ]) builder.ariaLabel |> Maybe.withDefault [])
+                ++ (Maybe.map (\s -> [ ariaControls s ]) builder.ariaControls |> Maybe.withDefault [])
+
+        rawAttrs =
+            (Maybe.map (\msg -> [ Events.onClick msg ]) builder.onClick |> Maybe.withDefault [])
+                ++ (Maybe.map (\i -> [ Attr.id i ]) builder.id |> Maybe.withDefault [])
+                ++ builder.htmlAttributes
+    in
+    view semanticAttrs rawAttrs [ Html.text builder.label ]
+
+
+applySimpleAttr : SimpleAttribute msg -> ButtonBuilder msg -> ButtonBuilder msg
+applySimpleAttr (SimpleAttribute f) builder =
+    f builder
+
+
+{-| Mark the button as disabled in the simple API. -}
+simpleDisabled : SimpleAttribute msg
+simpleDisabled =
+    SimpleAttribute (\b -> { b | isDisabled = True })
+
+
+{-| Mark the button as loading in the simple API. -}
+simpleLoading : SimpleAttribute msg
+simpleLoading =
+    SimpleAttribute (\b -> { b | isLoading = True })
+
+
+{-| Attach a click handler in the simple API. -}
+simpleOnClick : msg -> SimpleAttribute msg
+simpleOnClick msg =
+    SimpleAttribute (\b -> { b | onClick = Just msg })
+
+
+{-| Set the element ID in the simple API. -}
+simpleId : String -> SimpleAttribute msg
+simpleId i =
+    SimpleAttribute (\b -> { b | id = Just i })
+
+
+{-| Set the pressed state for a toggle button in the simple API. -}
+simplePressed : Bool -> SimpleAttribute msg
+simplePressed val =
+    SimpleAttribute (\b -> { b | pressed = Just val })
+
+
+{-| Set the expanded state in the simple API. -}
+simpleExpanded : Bool -> SimpleAttribute msg
+simpleExpanded val =
+    SimpleAttribute (\b -> { b | expanded = Just val })
+
+
+{-| Set the ARIA label in the simple API. -}
+simpleAriaLabel : String -> SimpleAttribute msg
+simpleAriaLabel s =
+    SimpleAttribute (\b -> { b | ariaLabel = Just s })
+
+
+{-| Set the ARIA controls target in the simple API. -}
+simpleAriaControls : String -> SimpleAttribute msg
+simpleAriaControls s =
+    SimpleAttribute (\b -> { b | ariaControls = Just s })
+
+
+{-| Add raw HTML attributes in the simple API. -}
+simpleHtmlAttributes : List (Html.Attribute msg) -> SimpleAttribute msg
+simpleHtmlAttributes htmlAttrs =
+    SimpleAttribute (\b -> { b | htmlAttributes = b.htmlAttributes ++ htmlAttrs })

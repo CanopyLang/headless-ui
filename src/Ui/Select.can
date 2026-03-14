@@ -3,6 +3,13 @@ module Ui.Select exposing
     , Option, Config, ViewConfig
     , init, update, view
     , isOpen, activeOption
+    , SimpleAttribute
+    , simple
+    , simpleOption, simpleOptionDisabled, simpleSelected
+    , simplePlaceholder, simpleDisabled
+    , simpleOnMsg
+    , simpleRenderTrigger, simpleRenderOption, simpleRenderListbox
+    , simpleHtmlAttributes
     )
 
 {-| Accessible single-select dropdown implementing the WAI-ARIA
@@ -31,6 +38,9 @@ import Html.Events as Events
 import Json.Decode as Decode
 import Ui.Internal.Id as Id
 import Ui.Internal.Keys as Keys
+import Ui.Internal.KeyHandler as KeyHandler
+import Ui.Internal.ListNav as ListNav
+import Ui.Internal.Typeahead as Typeahead
 
 
 -- TYPES
@@ -191,7 +201,7 @@ update config msg (State state) =
                     String.toLower (state.typeahead ++ char)
 
                 matchIndex =
-                    findTypeaheadMatch query config.options 0
+                    Typeahead.findMatch query config.options
             in
             case matchIndex of
                 Just idx ->
@@ -203,7 +213,7 @@ update config msg (State state) =
 
 selectByIndex : Config value -> StateRecord -> ( State, Maybe (OutMsg value) )
 selectByIndex config state =
-    case getAt state.activeIndex config.options of
+    case ListNav.getAt state.activeIndex config.options of
         Just opt ->
             if opt.disabled then
                 ( State state, Nothing )
@@ -214,19 +224,6 @@ selectByIndex config state =
 
         Nothing ->
             ( State state, Nothing )
-
-
-findTypeaheadMatch : String -> List (Option value) -> Int -> Maybe Int
-findTypeaheadMatch query options index =
-    case options of
-        [] ->
-            Nothing
-
-        opt :: rest ->
-            if String.startsWith query (String.toLower opt.label) then
-                Just index
-            else
-                findTypeaheadMatch query rest (index + 1)
 
 
 -- QUERIES
@@ -265,9 +262,9 @@ view config viewCfg (State state) =
 
         triggerAttrs =
             [ Attr.attribute "aria-haspopup" "listbox"
-            , Attr.attribute "aria-expanded" (boolStr state.isOpen)
+            , Attr.attribute "aria-expanded" (KeyHandler.boolStr state.isOpen)
             , Attr.attribute "aria-controls" (Id.listbox config.id)
-            , Attr.attribute "aria-disabled" (boolStr config.disabled)
+            , Attr.attribute "aria-disabled" (KeyHandler.boolStr config.disabled)
             , Attr.id (Id.trigger config.id)
             , Events.onClick (viewCfg.toMsg Toggle)
             , selectKeyDown viewCfg
@@ -318,8 +315,8 @@ viewOption config viewCfg state index opt =
         optAttrs =
             [ Attr.attribute "role" "option"
             , Attr.id (Id.option config.id index)
-            , Attr.attribute "aria-selected" (boolStr optIsSelected)
-            , Attr.attribute "aria-disabled" (boolStr opt.disabled)
+            , Attr.attribute "aria-selected" (KeyHandler.boolStr optIsSelected)
+            , Attr.attribute "aria-disabled" (KeyHandler.boolStr opt.disabled)
             , Events.onClick (viewCfg.toMsg SelectActive)
             , Events.onMouseEnter (viewCfg.toMsg (SetActive index))
             ]
@@ -330,13 +327,15 @@ viewOption config viewCfg state index opt =
 selectKeyDown : ViewConfig value msg -> Html.Attribute msg
 selectKeyDown viewCfg =
     Events.preventDefaultOn "keydown"
-        (Decode.field "keyCode" Decode.int
-            |> Decode.andThen (matchSelectKey viewCfg)
+        (Decode.map2 Tuple.pair
+            (Decode.field "keyCode" Decode.int)
+            (Decode.field "key" Decode.string)
+            |> Decode.andThen (\( code, key ) -> matchSelectKey viewCfg code key)
         )
 
 
-matchSelectKey : ViewConfig value msg -> Int -> Decode.Decoder ( msg, Bool )
-matchSelectKey viewCfg keyCode =
+matchSelectKey : ViewConfig value msg -> Int -> String -> Decode.Decoder ( msg, Bool )
+matchSelectKey viewCfg keyCode key =
     if keyCode == Keys.arrowDown then
         Decode.succeed ( viewCfg.toMsg MoveDown, True )
     else if keyCode == Keys.arrowUp then
@@ -351,26 +350,213 @@ matchSelectKey viewCfg keyCode =
         Decode.succeed ( viewCfg.toMsg MoveFirst, True )
     else if keyCode == Keys.end then
         Decode.succeed ( viewCfg.toMsg MoveLast, True )
+    else if String.length key == 1 then
+        Decode.succeed ( viewCfg.toMsg (TypeChar key), False )
     else
         Decode.fail "Not a select key"
 
 
--- HELPERS
+-- BUILDER API
 
 
-getAt : Int -> List a -> Maybe a
-getAt index list =
-    case list of
-        [] ->
-            Nothing
-
-        x :: rest ->
-            if index == 0 then
-                Just x
-            else
-                getAt (index - 1) rest
+{-| Opaque attribute for configuring the simple select builder. -}
+type SimpleAttribute value msg
+    = SimpleAttribute (SelectBuilder value msg -> SelectBuilder value msg)
 
 
-boolStr : Bool -> String
-boolStr val =
-    if val then "true" else "false"
+{-| Builder record holding all configuration for `simple`. -}
+type alias SelectBuilder value msg =
+    { id : String
+    , options : List (Option value)
+    , selected : Maybe value
+    , placeholder : String
+    , disabled : Bool
+    , toLabel : value -> String
+    , toMsg : Maybe (Msg -> msg)
+    , renderTrigger : Maybe ({ isOpen : Bool, selectedLabel : Maybe String } -> List (Html.Attribute msg) -> Html.Html msg)
+    , renderOption : Maybe (Option value -> { isSelected : Bool, isActive : Bool } -> List (Html.Attribute msg) -> Html.Html msg)
+    , renderListbox : Maybe (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg)
+    , htmlAttributes : List (Html.Attribute msg)
+    }
+
+
+{-| Render a select with sensible defaults. Provide an `id`, a
+`toLabel` function, a list of `SimpleAttribute`s, and the current
+`State`. When `simpleOnMsg` is provided the full interactive `view`
+is used; otherwise a static HTML representation is rendered. -}
+simple : String -> (value -> String) -> List (SimpleAttribute value msg) -> State -> Html.Html msg
+simple id toLabel attrs state =
+    let
+        defaultBuilder =
+            { id = id
+            , options = []
+            , selected = Nothing
+            , placeholder = ""
+            , disabled = False
+            , toLabel = toLabel
+            , toMsg = Nothing
+            , renderTrigger = Nothing
+            , renderOption = Nothing
+            , renderListbox = Nothing
+            , htmlAttributes = []
+            }
+
+        builder =
+            List.foldl (\(SimpleAttribute fn) b -> fn b) defaultBuilder attrs
+
+        triggerRenderer =
+            Maybe.withDefault
+                (\st a -> Html.button a [ Html.text (Maybe.withDefault builder.placeholder st.selectedLabel) ])
+                builder.renderTrigger
+
+        optionRenderer =
+            Maybe.withDefault
+                (\opt _ a -> Html.div a [ Html.text opt.label ])
+                builder.renderOption
+
+        listboxRenderer =
+            Maybe.withDefault
+                (\a c -> Html.div a c)
+                builder.renderListbox
+    in
+    case builder.toMsg of
+        Just wrap ->
+            let
+                config =
+                    { id = builder.id
+                    , options = builder.options
+                    , selected = builder.selected
+                    , placeholder = builder.placeholder
+                    , disabled = builder.disabled
+                    , toLabel = builder.toLabel
+                    }
+
+                viewCfg =
+                    { toMsg = wrap
+                    , trigger = triggerRenderer
+                    , option = optionRenderer
+                    , listbox = listboxRenderer
+                    }
+            in
+            view config viewCfg state
+
+        Nothing ->
+            simpleStaticSelect builder triggerRenderer optionRenderer listboxRenderer state
+
+
+simpleStaticSelect :
+    SelectBuilder value msg
+    -> ({ isOpen : Bool, selectedLabel : Maybe String } -> List (Html.Attribute msg) -> Html.Html msg)
+    -> (Option value -> { isSelected : Bool, isActive : Bool } -> List (Html.Attribute msg) -> Html.Html msg)
+    -> (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg)
+    -> State
+    -> Html.Html msg
+simpleStaticSelect builder triggerRenderer optionRenderer listboxRenderer (State state) =
+    let
+        selectedLabel =
+            builder.selected
+                |> Maybe.map builder.toLabel
+
+        triggerAttrs =
+            [ Attr.attribute "aria-haspopup" "listbox"
+            , Attr.attribute "aria-expanded" (KeyHandler.boolStr state.isOpen)
+            , Attr.attribute "aria-controls" (Id.listbox builder.id)
+            , Attr.attribute "aria-disabled" (KeyHandler.boolStr builder.disabled)
+            , Attr.id (Id.trigger builder.id)
+            ]
+
+        listboxAttrs =
+            [ Attr.attribute "role" "listbox"
+            , Attr.id (Id.listbox builder.id)
+            , Attr.attribute "aria-labelledby" (Id.trigger builder.id)
+            , Attr.tabindex -1
+            , Attr.style "display" "none"
+            ]
+
+        renderedOptions =
+            List.indexedMap
+                (\index opt ->
+                    let
+                        optIsSelected =
+                            case builder.selected of
+                                Just sel ->
+                                    builder.toLabel sel == builder.toLabel opt.value
+
+                                Nothing ->
+                                    False
+
+                        optAttrs =
+                            [ Attr.attribute "role" "option"
+                            , Attr.id (Id.option builder.id index)
+                            , Attr.attribute "aria-selected" (KeyHandler.boolStr optIsSelected)
+                            , Attr.attribute "aria-disabled" (KeyHandler.boolStr opt.disabled)
+                            ]
+                    in
+                    optionRenderer opt { isSelected = optIsSelected, isActive = False } optAttrs
+                )
+                builder.options
+    in
+    Html.div builder.htmlAttributes
+        [ triggerRenderer { isOpen = state.isOpen, selectedLabel = selectedLabel } triggerAttrs
+        , listboxRenderer listboxAttrs renderedOptions
+        ]
+
+
+{-| Add a selectable option. -}
+simpleOption : value -> String -> SimpleAttribute value msg
+simpleOption val label =
+    SimpleAttribute (\b -> { b | options = b.options ++ [ { value = val, label = label, disabled = False } ] })
+
+
+{-| Add a disabled option. -}
+simpleOptionDisabled : value -> String -> SimpleAttribute value msg
+simpleOptionDisabled val label =
+    SimpleAttribute (\b -> { b | options = b.options ++ [ { value = val, label = label, disabled = True } ] })
+
+
+{-| Set the currently selected value. -}
+simpleSelected : value -> SimpleAttribute value msg
+simpleSelected val =
+    SimpleAttribute (\b -> { b | selected = Just val })
+
+
+{-| Set the placeholder text shown when nothing is selected. -}
+simplePlaceholder : String -> SimpleAttribute value msg
+simplePlaceholder p =
+    SimpleAttribute (\b -> { b | placeholder = p })
+
+
+{-| Disable the entire select. -}
+simpleDisabled : SimpleAttribute value msg
+simpleDisabled =
+    SimpleAttribute (\b -> { b | disabled = True })
+
+
+{-| Provide a message wrapper to enable interactive behaviour. -}
+simpleOnMsg : (Msg -> msg) -> SimpleAttribute value msg
+simpleOnMsg wrap =
+    SimpleAttribute (\b -> { b | toMsg = Just wrap })
+
+
+{-| Override the trigger renderer. -}
+simpleRenderTrigger : ({ isOpen : Bool, selectedLabel : Maybe String } -> List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute value msg
+simpleRenderTrigger fn =
+    SimpleAttribute (\b -> { b | renderTrigger = Just fn })
+
+
+{-| Override the option renderer. -}
+simpleRenderOption : (Option value -> { isSelected : Bool, isActive : Bool } -> List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute value msg
+simpleRenderOption fn =
+    SimpleAttribute (\b -> { b | renderOption = Just fn })
+
+
+{-| Override the listbox renderer. -}
+simpleRenderListbox : (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg) -> SimpleAttribute value msg
+simpleRenderListbox fn =
+    SimpleAttribute (\b -> { b | renderListbox = Just fn })
+
+
+{-| Add extra HTML attributes to the root element. -}
+simpleHtmlAttributes : List (Html.Attribute msg) -> SimpleAttribute value msg
+simpleHtmlAttributes a =
+    SimpleAttribute (\b -> { b | htmlAttributes = b.htmlAttributes ++ a })

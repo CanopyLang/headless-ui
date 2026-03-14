@@ -8,7 +8,8 @@ import Expect
 main : Test
 main =
     describe "Ui.Toast"
-        [ initTests
+        [ simpleTests
+        , initTests
         , addTests
         , dismissTests
         , clearTests
@@ -16,6 +17,26 @@ main =
         , queryTests
         , viewTests
         , viewPositionTests
+        ]
+
+
+simpleTests : Test
+simpleTests =
+    describe "simple"
+        [ test "simple static" <| \_ ->
+            let
+                state = Toast.init { position = Toast.TopRight, maxVisible = 3 }
+                _ = Toast.simple [] state
+            in
+            Expect.pass
+        , test "simple interactive" <| \_ ->
+            let
+                state = Toast.init { position = Toast.TopRight, maxVisible = 3 }
+                _ = Toast.simple
+                        [ Toast.simpleOnMsg identity ]
+                        state
+            in
+            Expect.pass
         ]
 
 

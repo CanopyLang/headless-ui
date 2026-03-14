@@ -1,0 +1,59 @@
+module Test.Link exposing (main)
+
+import Ui.Link as Link
+import Html
+import Test exposing (Test, describe, test)
+import Expect
+
+
+main : Test
+main =
+    describe "Ui.Link"
+        [ viewTests
+        , simpleTests
+        ]
+
+
+viewTests : Test
+viewTests =
+    describe "view"
+        [ test "internal link renders" <| \_ ->
+            let
+                _ = Link.view { href = "/about" } [] [ Html.text "About" ]
+            in
+            Expect.pass
+        , test "external link renders" <| \_ ->
+            let
+                _ = Link.viewExternal { href = "https://example.com" } [] [ Html.text "Example" ]
+            in
+            Expect.pass
+        , test "link with children renders" <| \_ ->
+            let
+                _ = Link.view { href = "/home" } []
+                        [ Html.span [] [ Html.text "Home" ]
+                        , Html.text " page"
+                        ]
+            in
+            Expect.pass
+        ]
+
+
+simpleTests : Test
+simpleTests =
+    describe "simple"
+        [ test "simple internal link renders" <| \_ ->
+            let
+                _ = Link.simple "About" "/about" []
+            in
+            Expect.pass
+        , test "simple external link renders" <| \_ ->
+            let
+                _ = Link.simple "Example" "https://example.com" [ Link.simpleExternal ]
+            in
+            Expect.pass
+        , test "simple with no attrs renders internal" <| \_ ->
+            let
+                _ = Link.simple "Dashboard" "/dashboard" []
+            in
+            Expect.pass
+        ]

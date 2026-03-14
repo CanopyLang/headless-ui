@@ -13,6 +13,7 @@ main =
         , controlledModeTests
         , updateMsgTests
         , viewTests
+        , simpleTests
         ]
 
 
@@ -159,3 +160,43 @@ sampleViewCfg =
     , trigger = \attrs -> Html.button attrs [ Html.text "Click" ]
     , content = \attrs -> Html.div attrs [ Html.text "Popover" ]
     }
+
+
+simpleTests : Test
+simpleTests =
+    describe "simple"
+        [ test "simple renders static (no toMsg)" <| \_ ->
+            let
+                state = Popover.init sampleConfig
+                _ = Popover.simple "test-popover"
+                        [ Popover.simpleTriggerLabel "Click me"
+                        , Popover.simpleContent (Html.text "Popover content")
+                        ]
+                        state
+            in
+            Expect.pass
+        , test "simple renders with onMsg" <| \_ ->
+            let
+                state = Popover.init sampleConfig
+                _ = Popover.simple "test-popover"
+                        [ Popover.simpleTriggerLabel "Click me"
+                        , Popover.simpleContent (Html.text "Popover content")
+                        , Popover.simpleOnMsg identity
+                        ]
+                        state
+            in
+            Expect.pass
+        , test "simple with placement and noCloseOnEscape" <| \_ ->
+            let
+                state = Popover.init sampleConfig
+                _ = Popover.simple "test-popover"
+                        [ Popover.simpleTriggerLabel "Click me"
+                        , Popover.simpleContent (Html.text "Popover content")
+                        , Popover.simplePlacement Popover.Top
+                        , Popover.simpleNoCloseOnEscape
+                        , Popover.simpleOnMsg identity
+                        ]
+                        state
+            in
+            Expect.pass
+        ]

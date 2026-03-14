@@ -1,0 +1,83 @@
+module Test.LiveRegion exposing (main)
+
+import Ui.LiveRegion as LiveRegion
+import Html
+import Test exposing (Test, describe, test)
+import Expect
+
+
+main : Test
+main =
+    describe "Ui.LiveRegion"
+        [ viewTests
+        , simpleTests
+        ]
+
+
+viewTests : Test
+viewTests =
+    describe "view"
+        [ test "polite region renders" <| \_ ->
+            let
+                _ = LiveRegion.view { politeness = LiveRegion.Polite, atomic = True } [ Html.text "Status" ]
+            in
+            Expect.pass
+        , test "assertive region renders" <| \_ ->
+            let
+                _ = LiveRegion.view { politeness = LiveRegion.Assertive, atomic = True } [ Html.text "Error" ]
+            in
+            Expect.pass
+        , test "atomic true renders" <| \_ ->
+            let
+                _ = LiveRegion.view { politeness = LiveRegion.Polite, atomic = True } [ Html.text "Update" ]
+            in
+            Expect.pass
+        , test "atomic false renders" <| \_ ->
+            let
+                _ = LiveRegion.view { politeness = LiveRegion.Polite, atomic = False } [ Html.text "Update" ]
+            in
+            Expect.pass
+        , test "with children renders" <| \_ ->
+            let
+                _ = LiveRegion.view
+                        { politeness = LiveRegion.Polite, atomic = True }
+                        [ Html.span [] [ Html.text "Item 1" ]
+                        , Html.span [] [ Html.text "Item 2" ]
+                        ]
+            in
+            Expect.pass
+        , test "empty region renders" <| \_ ->
+            let
+                _ = LiveRegion.view { politeness = LiveRegion.Polite, atomic = True } []
+            in
+            Expect.pass
+        ]
+
+
+simpleTests : Test
+simpleTests =
+    describe "simple"
+        [ test "simple renders polite atomic by default" <| \_ ->
+            let
+                _ = LiveRegion.simple "3 results found" []
+            in
+            Expect.pass
+        , test "simple with assertive" <| \_ ->
+            let
+                _ = LiveRegion.simple "Error: connection lost" [ LiveRegion.simpleAssertive ]
+            in
+            Expect.pass
+        , test "simple with non-atomic" <| \_ ->
+            let
+                _ = LiveRegion.simple "Update" [ LiveRegion.simpleNonAtomic ]
+            in
+            Expect.pass
+        , test "simple with assertive and non-atomic" <| \_ ->
+            let
+                _ = LiveRegion.simple "Critical"
+                        [ LiveRegion.simpleAssertive
+                        , LiveRegion.simpleNonAtomic
+                        ]
+            in
+            Expect.pass
+        ]

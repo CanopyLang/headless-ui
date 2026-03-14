@@ -1,9 +1,14 @@
 module Ui.Toast exposing
     ( State, Msg(..), OutMsg(..)
-    , Position(..), Severity(..), Toast, ToastId
+    , Position(..), Severity(..), Toast, ToastId, ToastEntry
     , init, update, view
     , add, dismiss, clear
     , toasts, toastCount
+    , SimpleAttribute
+    , simple
+    , simpleOnMsg, simplePosition, simpleMaxVisible
+    , simpleRenderContainer, simpleRenderToast
+    , simpleHtmlAttributes
     )
 
 {-| Accessible toast notification queue with auto-dismiss, positioning,
@@ -49,6 +54,8 @@ type alias StateRecord =
     }
 
 
+{-| Internal representation of a toast in the queue, exposed for custom
+renderers passed to `simpleRenderToast`. -}
 type alias ToastEntry =
     { id : ToastId
     , severity : Severity
@@ -243,3 +250,191 @@ severityStr severity =
         Success -> "success"
         Warning -> "warning"
         Error -> "error"
+
+
+-- BUILDER API
+
+
+{-| Opaque attribute for configuring the simple toast builder. -}
+type SimpleAttribute msg
+    = SimpleAttribute (ToastBuilder msg -> ToastBuilder msg)
+
+
+{-| Builder record holding all configuration for `simple`. -}
+type alias ToastBuilder msg =
+    { toMsg : Maybe (Msg -> msg)
+    , position : Position
+    , maxVisible : Int
+    , renderContainer : Maybe (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg)
+    , renderToast : Maybe (ToastEntry -> List (Html.Attribute msg) -> Html.Html msg)
+    , htmlAttributes : List (Html.Attribute msg)
+    }
+
+
+{-| Render the toast container with sensible defaults. When `simpleOnMsg`
+is provided the dismiss buttons are interactive; otherwise a static HTML
+representation is rendered. The `State` carries the current toast
+queue. -}
+simple : List (SimpleAttribute msg) -> State -> Html.Html msg
+simple attrs state =
+    let
+        defaultBuilder =
+            { toMsg = Nothing
+            , position = BottomRight
+            , maxVisible = 5
+            , renderContainer = Nothing
+            , renderToast = Nothing
+            , htmlAttributes = []
+            }
+
+        builder =
+            List.foldl (\(SimpleAttribute fn) b -> fn b) defaultBuilder attrs
+
+        containerRenderer =
+            Maybe.withDefault (\a c -> Html.div a c) builder.renderContainer
+    in
+    case builder.toMsg of
+        Just wrap ->
+            simpleInteractiveToasts builder wrap containerRenderer state
+
+        Nothing ->
+            simpleStaticToasts builder containerRenderer state
+
+
+simpleInteractiveToasts :
+    ToastBuilder msg
+    -> (Msg -> msg)
+    -> (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg)
+    -> State
+    -> Html.Html msg
+simpleInteractiveToasts builder wrap containerRenderer (State state) =
+    let
+        visibleEntries =
+            List.take builder.maxVisible state.queue
+
+        containerAttrs =
+            [ Attr.attribute "role" "status"
+            , Attr.attribute "aria-live" "polite"
+            , Attr.attribute "aria-relevant" "additions"
+            , Attr.attribute "data-position" (positionStr builder.position)
+            ] ++ builder.htmlAttributes
+
+        toastRenderer =
+            Maybe.withDefault (defaultToastRenderer (Just wrap)) builder.renderToast
+
+        renderedToasts =
+            List.map
+                (\entry ->
+                    let
+                        attrs =
+                            [ Attr.attribute "data-severity" (severityStr entry.severity)
+                            , Attr.attribute "role" "alert"
+                            ]
+                    in
+                    toastRenderer entry attrs
+                )
+                visibleEntries
+    in
+    containerRenderer containerAttrs renderedToasts
+
+
+simpleStaticToasts :
+    ToastBuilder msg
+    -> (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg)
+    -> State
+    -> Html.Html msg
+simpleStaticToasts builder containerRenderer (State state) =
+    let
+        visibleEntries =
+            List.take builder.maxVisible state.queue
+
+        containerAttrs =
+            [ Attr.attribute "role" "status"
+            , Attr.attribute "aria-live" "polite"
+            , Attr.attribute "aria-relevant" "additions"
+            , Attr.attribute "data-position" (positionStr builder.position)
+            ] ++ builder.htmlAttributes
+
+        toastRenderer =
+            Maybe.withDefault (defaultToastRenderer Nothing) builder.renderToast
+
+        renderedToasts =
+            List.map
+                (\entry ->
+                    let
+                        attrs =
+                            [ Attr.attribute "data-severity" (severityStr entry.severity)
+                            , Attr.attribute "role" "alert"
+                            ]
+                    in
+                    toastRenderer entry attrs
+                )
+                visibleEntries
+    in
+    containerRenderer containerAttrs renderedToasts
+
+
+defaultToastRenderer : Maybe (Msg -> msg) -> ToastEntry -> List (Html.Attribute msg) -> Html.Html msg
+defaultToastRenderer maybeWrap entry attrs =
+    let
+        dismissBtn =
+            case maybeWrap of
+                Just wrap ->
+                    if entry.dismissible then
+                        Html.button
+                            [ Events.onClick (wrap (DismissToast entry.id))
+                            , Attr.attribute "aria-label" "Dismiss notification"
+                            ]
+                            [ Html.text "\u{00D7}" ]
+                    else
+                        Html.text ""
+
+                Nothing ->
+                    if entry.dismissible then
+                        Html.button
+                            [ Attr.attribute "aria-label" "Dismiss notification" ]
+                            [ Html.text "\u{00D7}" ]
+                    else
+                        Html.text ""
+    in
+    Html.div attrs
+        [ Html.div [] [ Html.text entry.message ]
+        , dismissBtn
+        ]
+
+
+{-| Provide a message wrapper to enable interactive dismiss behaviour. -}
+simpleOnMsg : (Msg -> msg) -> SimpleAttribute msg
+simpleOnMsg wrap =
+    SimpleAttribute (\b -> { b | toMsg = Just wrap })
+
+
+{-| Set the toast container position. -}
+simplePosition : Position -> SimpleAttribute msg
+simplePosition p =
+    SimpleAttribute (\b -> { b | position = p })
+
+
+{-| Set the maximum number of visible toasts. -}
+simpleMaxVisible : Int -> SimpleAttribute msg
+simpleMaxVisible n =
+    SimpleAttribute (\b -> { b | maxVisible = n })
+
+
+{-| Override the container renderer. -}
+simpleRenderContainer : (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderContainer fn =
+    SimpleAttribute (\b -> { b | renderContainer = Just fn })
+
+
+{-| Override the individual toast renderer. The function receives the
+toast entry and ARIA attributes. -}
+simpleRenderToast : (ToastEntry -> List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderToast fn =
+    SimpleAttribute (\b -> { b | renderToast = Just fn })
+
+
+{-| Add extra HTML attributes to the root element. -}
+simpleHtmlAttributes : List (Html.Attribute msg) -> SimpleAttribute msg
+simpleHtmlAttributes a =
+    SimpleAttribute (\b -> { b | htmlAttributes = b.htmlAttributes ++ a })

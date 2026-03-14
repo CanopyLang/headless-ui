@@ -1,0 +1,425 @@
+module Ui.AlertDialog exposing
+    ( State, Msg(..), OutMsg(..)
+    , Config, ViewConfig
+    , init, update, view
+    , open, close, isOpen
+    , SimpleAttribute
+    , simple
+    , simpleTitle, simpleDescription, simpleTriggerLabel
+    , simpleConfirmLabel, simpleCancelLabel
+    , simpleOnMsg
+    , simpleRenderTrigger, simpleRenderContent
+    , simpleHtmlAttributes
+    )
+
+{-| Accessible alert dialog implementing the WAI-ARIA AlertDialog pattern.
+
+Unlike a regular dialog, an alert dialog is a modal that interrupts the
+user's workflow to communicate an important message and acquire a
+response. It uses `role="alertdialog"` and enforces an explicit
+Confirm or Cancel action — there is no Escape key dismissal and no
+overlay click dismissal.
+
+# State
+@docs State, Msg, OutMsg
+
+# Configuration
+@docs Config, ViewConfig
+
+# TEA
+@docs init, update, view
+
+# Controlled Mode
+@docs open, close, isOpen
+-}
+
+import Html
+import Html.Attributes as Attr
+import Html.Events as Events
+import Json.Decode as Decode
+import Ui.Internal.Id as Id
+import Ui.Internal.Keys as Keys
+import Ui.Internal.KeyHandler as KeyHandler
+
+
+-- TYPES
+
+
+{-| Opaque component state. Store in your model. -}
+type State
+    = State StateRecord
+
+
+type alias StateRecord =
+    { isOpen : Bool
+    , config : ConfigRecord
+    }
+
+
+type alias ConfigRecord =
+    { id : String
+    }
+
+
+{-| Internal messages. Delegate to `update`.
+
+- `Open` — opens the alert dialog
+- `Close` — closes the alert dialog without a decision
+- `Confirm` — the user confirmed the action
+- `Cancel` — the user cancelled the action
+-}
+type Msg
+    = Open
+    | Close
+    | Confirm
+    | Cancel
+
+
+{-| Meaningful events communicated to the parent when the user acts.
+
+- `Confirmed` — the user confirmed the action
+- `Cancelled` — the user cancelled the action
+-}
+type OutMsg
+    = Confirmed
+    | Cancelled
+
+
+{-| Component configuration. -}
+type alias Config =
+    { id : String
+    }
+
+
+{-| Rendering configuration. The parent provides functions that produce
+the actual HTML, receiving ARIA attributes to spread onto elements.
+
+- `trigger` — the button that opens the alert dialog
+- `content` — the dialog content container
+- `title` — the dialog heading, referenced by `aria-labelledby`
+- `description` — optional descriptive text, referenced by `aria-describedby`
+- `confirmButton` — the confirm action button
+- `cancelButton` — the cancel action button
+-}
+type alias ViewConfig msg =
+    { toMsg : Msg -> msg
+    , trigger : List (Html.Attribute msg) -> Html.Html msg
+    , content : List (Html.Attribute msg) -> Html.Html msg
+    , title : List (Html.Attribute msg) -> Html.Html msg
+    , description : Maybe (List (Html.Attribute msg) -> Html.Html msg)
+    , confirmButton : List (Html.Attribute msg) -> Html.Html msg
+    , cancelButton : List (Html.Attribute msg) -> Html.Html msg
+    }
+
+
+-- INIT
+
+
+{-| Initialize alert dialog state. The dialog starts closed. -}
+init : Config -> State
+init config =
+    State
+        { isOpen = False
+        , config =
+            { id = config.id
+            }
+        }
+
+
+-- UPDATE
+
+
+{-| Process an internal message. Returns updated state and an optional
+OutMsg when the user confirms or cancels. Both Confirm and Cancel
+close the dialog. -}
+update : Msg -> State -> ( State, Maybe OutMsg )
+update msg (State state) =
+    case msg of
+        Open ->
+            ( State { state | isOpen = True }, Nothing )
+
+        Close ->
+            ( State { state | isOpen = False }, Nothing )
+
+        Confirm ->
+            ( State { state | isOpen = False }, Just Confirmed )
+
+        Cancel ->
+            ( State { state | isOpen = False }, Just Cancelled )
+
+
+-- CONTROLLED MODE
+
+
+{-| Programmatically open the alert dialog. -}
+open : State -> State
+open (State state) =
+    State { state | isOpen = True }
+
+
+{-| Programmatically close the alert dialog. -}
+close : State -> State
+close (State state) =
+    State { state | isOpen = False }
+
+
+{-| Query whether the alert dialog is currently open. -}
+isOpen : State -> Bool
+isOpen (State state) =
+    state.isOpen
+
+
+-- VIEW
+
+
+{-| Render the alert dialog trigger, overlay, and content with correct
+ARIA attributes. When closed, only the trigger is rendered. The dialog
+uses `role="alertdialog"` with `aria-modal="true"` and requires an
+explicit Confirm or Cancel action to dismiss. -}
+view : Config -> ViewConfig msg -> State -> Html.Html msg
+view config viewCfg (State state) =
+    let
+        triggerAttrs =
+            [ Events.onClick (viewCfg.toMsg Open)
+            , Attr.attribute "aria-haspopup" "dialog"
+            , Attr.attribute "aria-expanded" (KeyHandler.boolStr state.isOpen)
+            , Attr.attribute "aria-controls" (Id.content state.config.id)
+            , Attr.id (Id.trigger state.config.id)
+            ]
+
+        triggerHtml =
+            viewCfg.trigger triggerAttrs
+
+        dialogHtml =
+            if state.isOpen then
+                viewOpenDialog viewCfg state
+            else
+                Html.text ""
+    in
+    Html.div []
+        [ triggerHtml
+        , dialogHtml
+        ]
+
+
+viewOpenDialog : ViewConfig msg -> StateRecord -> Html.Html msg
+viewOpenDialog viewCfg state =
+    let
+        dialogAttrs =
+            [ Attr.attribute "role" "alertdialog"
+            , Attr.attribute "aria-modal" "true"
+            , Attr.attribute "aria-labelledby" (Id.title state.config.id)
+            , Attr.id (Id.content state.config.id)
+            ]
+
+        descAttrs =
+            case viewCfg.description of
+                Just _ ->
+                    [ Attr.attribute "aria-describedby" (Id.description state.config.id) ]
+
+                Nothing ->
+                    []
+
+        titleAttrs =
+            [ Attr.id (Id.title state.config.id) ]
+
+        descriptionAttrs =
+            [ Attr.id (Id.description state.config.id) ]
+
+        descriptionHtml =
+            case viewCfg.description of
+                Just descFn ->
+                    descFn descriptionAttrs
+
+                Nothing ->
+                    Html.text ""
+
+        confirmAttrs =
+            [ Events.onClick (viewCfg.toMsg Confirm) ]
+
+        cancelAttrs =
+            [ Events.onClick (viewCfg.toMsg Cancel) ]
+
+        titleHtml =
+            viewCfg.title titleAttrs
+
+        confirmHtml =
+            viewCfg.confirmButton confirmAttrs
+
+        cancelHtml =
+            viewCfg.cancelButton cancelAttrs
+
+        contentAttrs =
+            dialogAttrs ++ descAttrs
+    in
+    viewCfg.content contentAttrs
+
+
+-- BUILDER API
+
+
+{-| Opaque attribute for configuring the simple alert dialog builder. -}
+type SimpleAttribute msg
+    = SimpleAttribute (AlertDialogBuilder msg -> AlertDialogBuilder msg)
+
+
+{-| Builder record holding all configuration for `simple`. -}
+type alias AlertDialogBuilder msg =
+    { id : String
+    , title : String
+    , description : Maybe String
+    , triggerLabel : String
+    , confirmLabel : String
+    , cancelLabel : String
+    , toMsg : Maybe (Msg -> msg)
+    , renderTrigger : Maybe (List (Html.Attribute msg) -> Html.Html msg)
+    , renderContent : Maybe (List (Html.Attribute msg) -> Html.Html msg)
+    , renderTitle : Maybe (List (Html.Attribute msg) -> Html.Html msg)
+    , renderConfirmButton : Maybe (List (Html.Attribute msg) -> Html.Html msg)
+    , renderCancelButton : Maybe (List (Html.Attribute msg) -> Html.Html msg)
+    , htmlAttributes : List (Html.Attribute msg)
+    }
+
+
+{-| Render an alert dialog with sensible defaults. When a `simpleOnMsg`
+is provided the full interactive `view` is used; otherwise only a static
+trigger button is rendered. -}
+simple : String -> List (SimpleAttribute msg) -> State -> Html.Html msg
+simple id attrs state =
+    let
+        defaultBuilder =
+            { id = id
+            , title = ""
+            , description = Nothing
+            , triggerLabel = "Open"
+            , confirmLabel = "Confirm"
+            , cancelLabel = "Cancel"
+            , toMsg = Nothing
+            , renderTrigger = Nothing
+            , renderContent = Nothing
+            , renderTitle = Nothing
+            , renderConfirmButton = Nothing
+            , renderCancelButton = Nothing
+            , htmlAttributes = []
+            }
+
+        builder =
+            List.foldl (\(SimpleAttribute fn) b -> fn b) defaultBuilder attrs
+
+        triggerRenderer =
+            Maybe.withDefault (\a -> Html.button a [ Html.text builder.triggerLabel ]) builder.renderTrigger
+    in
+    case builder.toMsg of
+        Just wrap ->
+            let
+                config =
+                    { id = builder.id }
+
+                titleRenderer =
+                    Maybe.withDefault (\a -> Html.h2 a [ Html.text builder.title ]) builder.renderTitle
+
+                confirmRenderer =
+                    Maybe.withDefault (\a -> Html.button a [ Html.text builder.confirmLabel ]) builder.renderConfirmButton
+
+                cancelRenderer =
+                    Maybe.withDefault (\a -> Html.button a [ Html.text builder.cancelLabel ]) builder.renderCancelButton
+
+                descriptionFn =
+                    case builder.description of
+                        Just desc ->
+                            Just (\a -> Html.p a [ Html.text desc ])
+
+                        Nothing ->
+                            Nothing
+
+                contentRenderer =
+                    Maybe.withDefault
+                        (\a ->
+                            Html.div a
+                                [ titleRenderer [ Attr.id (Id.title builder.id) ]
+                                , case descriptionFn of
+                                    Just dFn ->
+                                        dFn [ Attr.id (Id.description builder.id) ]
+
+                                    Nothing ->
+                                        Html.text ""
+                                , confirmRenderer [ Events.onClick (wrap Confirm) ]
+                                , cancelRenderer [ Events.onClick (wrap Cancel) ]
+                                ]
+                        )
+                        builder.renderContent
+
+                viewCfg =
+                    { toMsg = wrap
+                    , trigger = triggerRenderer
+                    , content = contentRenderer
+                    , title = titleRenderer
+                    , description = descriptionFn
+                    , confirmButton = confirmRenderer
+                    , cancelButton = cancelRenderer
+                    }
+            in
+            view config viewCfg state
+
+        Nothing ->
+            Html.div builder.htmlAttributes
+                [ triggerRenderer
+                    [ Attr.attribute "aria-haspopup" "dialog"
+                    , Attr.attribute "aria-expanded" "false"
+                    , Attr.id (Id.trigger builder.id)
+                    ]
+                ]
+
+
+{-| Set the alert dialog title text. -}
+simpleTitle : String -> SimpleAttribute msg
+simpleTitle t =
+    SimpleAttribute (\b -> { b | title = t })
+
+
+{-| Set an optional description. -}
+simpleDescription : String -> SimpleAttribute msg
+simpleDescription d =
+    SimpleAttribute (\b -> { b | description = Just d })
+
+
+{-| Set the trigger button label. -}
+simpleTriggerLabel : String -> SimpleAttribute msg
+simpleTriggerLabel l =
+    SimpleAttribute (\b -> { b | triggerLabel = l })
+
+
+{-| Set the confirm button label. -}
+simpleConfirmLabel : String -> SimpleAttribute msg
+simpleConfirmLabel l =
+    SimpleAttribute (\b -> { b | confirmLabel = l })
+
+
+{-| Set the cancel button label. -}
+simpleCancelLabel : String -> SimpleAttribute msg
+simpleCancelLabel l =
+    SimpleAttribute (\b -> { b | cancelLabel = l })
+
+
+{-| Provide a message wrapper to enable interactive behaviour. -}
+simpleOnMsg : (Msg -> msg) -> SimpleAttribute msg
+simpleOnMsg wrap =
+    SimpleAttribute (\b -> { b | toMsg = Just wrap })
+
+
+{-| Override the trigger renderer. -}
+simpleRenderTrigger : (List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderTrigger fn =
+    SimpleAttribute (\b -> { b | renderTrigger = Just fn })
+
+
+{-| Override the content renderer. -}
+simpleRenderContent : (List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderContent fn =
+    SimpleAttribute (\b -> { b | renderContent = Just fn })
+
+
+{-| Add extra HTML attributes to the root element. -}
+simpleHtmlAttributes : List (Html.Attribute msg) -> SimpleAttribute msg
+simpleHtmlAttributes a =
+    SimpleAttribute (\b -> { b | htmlAttributes = b.htmlAttributes ++ a })

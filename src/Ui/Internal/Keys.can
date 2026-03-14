@@ -2,6 +2,7 @@ module Ui.Internal.Keys exposing
     ( enter, space, escape, tab
     , arrowUp, arrowDown, arrowLeft, arrowRight
     , home, end
+    , delete, backspace, pageUp, pageDown
     )
 
 {-| Key code constants for keyboard interaction patterns required by
@@ -16,6 +17,12 @@ components to implement correct keyboard navigation.
 
 # Jump Keys
 @docs home, end
+
+# Editing Keys
+@docs delete, backspace
+
+# Page Navigation Keys
+@docs pageUp, pageDown
 -}
 
 
@@ -77,3 +84,27 @@ home =
 end : Int
 end =
     35
+
+
+{-| Delete key code (46). Used for deletion actions. -}
+delete : Int
+delete =
+    46
+
+
+{-| Backspace key code (8). Used for deletion and tag removal. -}
+backspace : Int
+backspace =
+    8
+
+
+{-| Page Up key code (33). Used for large-step navigation. -}
+pageUp : Int
+pageUp =
+    33
+
+
+{-| Page Down key code (34). Used for large-step navigation. -}
+pageDown : Int
+pageDown =
+    34

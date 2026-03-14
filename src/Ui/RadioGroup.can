@@ -1,0 +1,581 @@
+module Ui.RadioGroup exposing
+    ( State, Msg(..), OutMsg(..)
+    , Option, Orientation(..)
+    , Config, ViewConfig
+    , init, update, view
+    , selectedValue
+    , SimpleAttribute
+    , simple
+    , simpleOption, simpleOptionDisabled
+    , simpleOrientation, simpleDisabled
+    , simpleOnMsg
+    , simpleRenderGroup, simpleRenderOption, simpleRenderLabel
+    , simpleHtmlAttributes
+    )
+
+{-| Accessible radio group implementing the WAI-ARIA Radio Group pattern.
+
+Provides keyboard navigation (arrow keys move focus and select,
+Home/End jump to first/last), correct ARIA roles (`radiogroup`, `radio`),
+roving tabindex, and orientation-aware navigation.
+
+Disabled options are automatically skipped during keyboard navigation.
+
+# State
+@docs State, Msg, OutMsg
+
+# Configuration
+@docs Option, Orientation, Config, ViewConfig
+
+# TEA
+@docs init, update, view
+
+# Queries
+@docs selectedValue
+-}
+
+import Html
+import Html.Attributes as Attr
+import Html.Events as Events
+import Json.Decode as Decode
+import Ui.Internal.Id as Id
+import Ui.Internal.Keys as Keys
+import Ui.Internal.KeyHandler as KeyHandler
+import Ui.Internal.ListNav as ListNav
+
+
+-- TYPES
+
+
+{-| Opaque component state. Store in your model. -}
+type State
+    = State StateRecord
+
+
+type alias StateRecord =
+    { selectedIndex : Int
+    , focusedIndex : Int
+    }
+
+
+{-| Configuration for a single radio option. -}
+type alias Option value =
+    { value : value
+    , label : String
+    , disabled : Bool
+    }
+
+
+{-| Navigation orientation for the radio group. Horizontal uses
+Left/Right arrow keys; Vertical uses Up/Down arrow keys. -}
+type Orientation
+    = Horizontal
+    | Vertical
+
+
+{-| Opaque internal messages. Delegate to `update`. -}
+type Msg
+    = FocusOption Int
+    | SelectOption Int
+    | MovePrev
+    | MoveNext
+    | MoveFirst
+    | MoveLast
+
+
+{-| Meaningful events communicated to the parent when a new option
+is selected. -}
+type OutMsg value
+    = Selected value
+
+
+{-| Component configuration. -}
+type alias Config value =
+    { id : String
+    , options : List (Option value)
+    , orientation : Orientation
+    , disabled : Bool
+    }
+
+
+{-| Rendering configuration. The parent provides functions that produce
+the actual HTML, receiving ARIA attributes to spread onto elements. -}
+type alias ViewConfig value msg =
+    { toMsg : Msg -> msg
+    , group :
+        List (Html.Attribute msg)
+        -> List (Html.Html msg)
+        -> Html.Html msg
+    , option :
+        Option value
+        -> { isSelected : Bool, isFocused : Bool }
+        -> List (Html.Attribute msg)
+        -> Html.Html msg
+    , label : String -> Html.Html msg
+    }
+
+
+-- INIT
+
+
+{-| Initialize radio group state with the given selected index. -}
+init : { selected : Int } -> State
+init cfg =
+    State
+        { selectedIndex = cfg.selected
+        , focusedIndex = cfg.selected
+        }
+
+
+-- UPDATE
+
+
+{-| Process an internal message. Returns updated state and an optional
+OutMsg when a new option is selected. -}
+update : Config value -> Msg -> State -> ( State, Maybe (OutMsg value) )
+update config msg (State state) =
+    let
+        optionCount =
+            List.length config.options
+    in
+    case msg of
+        FocusOption idx ->
+            ( State { state | focusedIndex = idx }, Nothing )
+
+        SelectOption idx ->
+            selectByIndex config state idx
+
+        MovePrev ->
+            let
+                newIndex =
+                    findPrevEnabled config.options state.focusedIndex optionCount
+            in
+            selectByIndex config state newIndex
+
+        MoveNext ->
+            let
+                newIndex =
+                    findNextEnabled config.options state.focusedIndex optionCount
+            in
+            selectByIndex config state newIndex
+
+        MoveFirst ->
+            let
+                newIndex =
+                    findFirstEnabled config.options 0
+            in
+            selectByIndex config state newIndex
+
+        MoveLast ->
+            let
+                newIndex =
+                    findLastEnabled config.options (optionCount - 1)
+            in
+            selectByIndex config state newIndex
+
+
+selectByIndex : Config value -> StateRecord -> Int -> ( State, Maybe (OutMsg value) )
+selectByIndex config state idx =
+    case ListNav.getAt idx config.options of
+        Just opt ->
+            if opt.disabled then
+                ( State state, Nothing )
+            else
+                ( State { state | selectedIndex = idx, focusedIndex = idx }
+                , Just (Selected opt.value)
+                )
+
+        Nothing ->
+            ( State state, Nothing )
+
+
+{-| Find the previous enabled option index, skipping disabled options
+and wrapping around. -}
+findPrevEnabled : List (Option value) -> Int -> Int -> Int
+findPrevEnabled options current count =
+    if count <= 0 then
+        0
+    else
+        findPrevEnabledHelp options current count count
+
+
+findPrevEnabledHelp : List (Option value) -> Int -> Int -> Int -> Int
+findPrevEnabledHelp options current count remaining =
+    if remaining <= 0 then
+        current
+    else
+        let
+            candidate =
+                ListNav.wrapIndex current -1 count
+        in
+        case ListNav.getAt candidate options of
+            Just opt ->
+                if opt.disabled then
+                    findPrevEnabledHelp options candidate count (remaining - 1)
+                else
+                    candidate
+
+            Nothing ->
+                current
+
+
+{-| Find the next enabled option index, skipping disabled options
+and wrapping around. -}
+findNextEnabled : List (Option value) -> Int -> Int -> Int
+findNextEnabled options current count =
+    if count <= 0 then
+        0
+    else
+        findNextEnabledHelp options current count count
+
+
+findNextEnabledHelp : List (Option value) -> Int -> Int -> Int -> Int
+findNextEnabledHelp options current count remaining =
+    if remaining <= 0 then
+        current
+    else
+        let
+            candidate =
+                ListNav.wrapIndex current 1 count
+        in
+        case ListNav.getAt candidate options of
+            Just opt ->
+                if opt.disabled then
+                    findNextEnabledHelp options candidate count (remaining - 1)
+                else
+                    candidate
+
+            Nothing ->
+                current
+
+
+{-| Find the first enabled option index, scanning forward from a
+starting index. -}
+findFirstEnabled : List (Option value) -> Int -> Int
+findFirstEnabled options startIdx =
+    findFirstEnabledHelp options startIdx (List.length options)
+
+
+findFirstEnabledHelp : List (Option value) -> Int -> Int -> Int
+findFirstEnabledHelp options idx count =
+    if idx >= count then
+        0
+    else
+        case ListNav.getAt idx options of
+            Just opt ->
+                if opt.disabled then
+                    findFirstEnabledHelp options (idx + 1) count
+                else
+                    idx
+
+            Nothing ->
+                0
+
+
+{-| Find the last enabled option index, scanning backward from a
+starting index. -}
+findLastEnabled : List (Option value) -> Int -> Int
+findLastEnabled options startIdx =
+    findLastEnabledHelp options startIdx
+
+
+findLastEnabledHelp : List (Option value) -> Int -> Int
+findLastEnabledHelp options idx =
+    if idx < 0 then
+        0
+    else
+        case ListNav.getAt idx options of
+            Just opt ->
+                if opt.disabled then
+                    findLastEnabledHelp options (idx - 1)
+                else
+                    idx
+
+            Nothing ->
+                0
+
+
+-- QUERIES
+
+
+{-| Get the selected option's value from the current state, if the
+selected index points to a valid option. -}
+selectedValue : Config value -> State -> Maybe value
+selectedValue config (State state) =
+    ListNav.getAt state.selectedIndex config.options
+        |> Maybe.map .value
+
+
+-- VIEW
+
+
+{-| Render the radio group with correct ARIA attributes. Each option
+receives `role="radio"`, `aria-checked`, and a roving tabindex so
+only the focused option participates in the tab order. -}
+view : Config value -> ViewConfig value msg -> State -> Html.Html msg
+view config viewCfg (State state) =
+    let
+        labelId =
+            Id.build config.id "label"
+
+        groupAttrs =
+            [ Attr.attribute "role" "radiogroup"
+            , Attr.id config.id
+            , Attr.attribute "aria-labelledby" labelId
+            , Attr.attribute "aria-disabled" (KeyHandler.boolStr config.disabled)
+            , orientationAttr config.orientation
+            ]
+
+        renderedLabel =
+            Html.span [ Attr.id labelId ] []
+
+        renderedOptions =
+            List.indexedMap (viewOption config viewCfg state) config.options
+    in
+    Html.div []
+        [ renderedLabel
+        , viewCfg.group groupAttrs renderedOptions
+        ]
+
+
+viewOption : Config value -> ViewConfig value msg -> StateRecord -> Int -> Option value -> Html.Html msg
+viewOption config viewCfg state index opt =
+    let
+        isSelected =
+            index == state.selectedIndex
+
+        isFocused =
+            index == state.focusedIndex
+
+        tabIdx =
+            if isFocused then 0 else -1
+
+        attrs =
+            [ Attr.attribute "role" "radio"
+            , Attr.id (Id.radioOption config.id index)
+            , Attr.attribute "aria-checked" (KeyHandler.boolStr isSelected)
+            , Attr.attribute "aria-disabled" (KeyHandler.boolStr opt.disabled)
+            , Attr.tabindex tabIdx
+            , Events.onClick (viewCfg.toMsg (SelectOption index))
+            , radioKeyDown config viewCfg
+            ]
+    in
+    viewCfg.option opt { isSelected = isSelected, isFocused = isFocused } attrs
+
+
+radioKeyDown : Config value -> ViewConfig value msg -> Html.Attribute msg
+radioKeyDown config viewCfg =
+    let
+        prevKey =
+            case config.orientation of
+                Horizontal -> Keys.arrowLeft
+                Vertical -> Keys.arrowUp
+
+        nextKey =
+            case config.orientation of
+                Horizontal -> Keys.arrowRight
+                Vertical -> Keys.arrowDown
+    in
+    KeyHandler.preventDefaultOnKeyDown viewCfg.toMsg
+        [ ( prevKey, MovePrev )
+        , ( nextKey, MoveNext )
+        , ( Keys.home, MoveFirst )
+        , ( Keys.end, MoveLast )
+        ]
+
+
+-- HELPERS
+
+
+orientationAttr : Orientation -> Html.Attribute msg
+orientationAttr orient =
+    case orient of
+        Horizontal ->
+            Attr.attribute "aria-orientation" "horizontal"
+
+        Vertical ->
+            Attr.attribute "aria-orientation" "vertical"
+
+
+-- BUILDER API
+
+
+{-| Opaque attribute for configuring the simple radio group builder. -}
+type SimpleAttribute value msg
+    = SimpleAttribute (RadioGroupBuilder value msg -> RadioGroupBuilder value msg)
+
+
+{-| Builder record holding all configuration for `simple`. -}
+type alias RadioGroupBuilder value msg =
+    { id : String
+    , label : String
+    , options : List (Option value)
+    , orientation : Orientation
+    , disabled : Bool
+    , toMsg : Maybe (Msg -> msg)
+    , renderGroup : Maybe (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg)
+    , renderOption : Maybe (Option value -> { isSelected : Bool, isFocused : Bool } -> List (Html.Attribute msg) -> Html.Html msg)
+    , renderLabel : Maybe (String -> Html.Html msg)
+    , htmlAttributes : List (Html.Attribute msg)
+    }
+
+
+{-| Render a radio group with sensible defaults. When `simpleOnMsg` is
+provided the full interactive `view` is used; otherwise a static HTML
+representation is rendered. -}
+simple : String -> String -> List (SimpleAttribute value msg) -> State -> Html.Html msg
+simple id label attrs state =
+    let
+        defaultBuilder =
+            { id = id
+            , label = label
+            , options = []
+            , orientation = Vertical
+            , disabled = False
+            , toMsg = Nothing
+            , renderGroup = Nothing
+            , renderOption = Nothing
+            , renderLabel = Nothing
+            , htmlAttributes = []
+            }
+
+        builder =
+            List.foldl (\(SimpleAttribute fn) b -> fn b) defaultBuilder attrs
+
+        groupRenderer =
+            Maybe.withDefault (\a c -> Html.div a c) builder.renderGroup
+
+        optionRenderer =
+            Maybe.withDefault
+                (\opt st a -> Html.div a [ Html.text opt.label ])
+                builder.renderOption
+
+        labelRenderer =
+            Maybe.withDefault (\lbl -> Html.span [] [ Html.text lbl ]) builder.renderLabel
+    in
+    case builder.toMsg of
+        Just wrap ->
+            let
+                config =
+                    { id = builder.id
+                    , options = builder.options
+                    , orientation = builder.orientation
+                    , disabled = builder.disabled
+                    }
+
+                viewCfg =
+                    { toMsg = wrap
+                    , group = groupRenderer
+                    , option = optionRenderer
+                    , label = labelRenderer
+                    }
+            in
+            view config viewCfg state
+
+        Nothing ->
+            simpleStaticRadioGroup builder groupRenderer optionRenderer labelRenderer state
+
+
+simpleStaticRadioGroup :
+    RadioGroupBuilder value msg
+    -> (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg)
+    -> (Option value -> { isSelected : Bool, isFocused : Bool } -> List (Html.Attribute msg) -> Html.Html msg)
+    -> (String -> Html.Html msg)
+    -> State
+    -> Html.Html msg
+simpleStaticRadioGroup builder groupRenderer optionRenderer labelRenderer (State state) =
+    let
+        labelId =
+            Id.build builder.id "label"
+
+        groupAttrs =
+            [ Attr.attribute "role" "radiogroup"
+            , Attr.id builder.id
+            , Attr.attribute "aria-labelledby" labelId
+            , Attr.attribute "aria-disabled" (KeyHandler.boolStr builder.disabled)
+            , orientationAttr builder.orientation
+            ] ++ builder.htmlAttributes
+
+        renderedLabel =
+            Html.span [ Attr.id labelId ] [ labelRenderer builder.label ]
+
+        renderedOptions =
+            List.indexedMap
+                (\index opt ->
+                    let
+                        isSelected =
+                            index == state.selectedIndex
+
+                        isFocused =
+                            index == state.focusedIndex
+
+                        attrs =
+                            [ Attr.attribute "role" "radio"
+                            , Attr.id (Id.radioOption builder.id index)
+                            , Attr.attribute "aria-checked" (KeyHandler.boolStr isSelected)
+                            , Attr.attribute "aria-disabled" (KeyHandler.boolStr opt.disabled)
+                            , Attr.tabindex (if isFocused then 0 else -1)
+                            ]
+                    in
+                    optionRenderer opt { isSelected = isSelected, isFocused = isFocused } attrs
+                )
+                builder.options
+    in
+    Html.div []
+        [ renderedLabel
+        , groupRenderer groupAttrs renderedOptions
+        ]
+
+
+{-| Add a selectable option. -}
+simpleOption : value -> String -> SimpleAttribute value msg
+simpleOption val lbl =
+    SimpleAttribute (\b -> { b | options = b.options ++ [ { value = val, label = lbl, disabled = False } ] })
+
+
+{-| Add a disabled option. -}
+simpleOptionDisabled : value -> String -> SimpleAttribute value msg
+simpleOptionDisabled val lbl =
+    SimpleAttribute (\b -> { b | options = b.options ++ [ { value = val, label = lbl, disabled = True } ] })
+
+
+{-| Set the navigation orientation. -}
+simpleOrientation : Orientation -> SimpleAttribute value msg
+simpleOrientation o =
+    SimpleAttribute (\b -> { b | orientation = o })
+
+
+{-| Disable the entire radio group. -}
+simpleDisabled : SimpleAttribute value msg
+simpleDisabled =
+    SimpleAttribute (\b -> { b | disabled = True })
+
+
+{-| Provide a message wrapper to enable interactive behaviour. -}
+simpleOnMsg : (Msg -> msg) -> SimpleAttribute value msg
+simpleOnMsg wrap =
+    SimpleAttribute (\b -> { b | toMsg = Just wrap })
+
+
+{-| Override the group container renderer. -}
+simpleRenderGroup : (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg) -> SimpleAttribute value msg
+simpleRenderGroup fn =
+    SimpleAttribute (\b -> { b | renderGroup = Just fn })
+
+
+{-| Override the option renderer. -}
+simpleRenderOption : (Option value -> { isSelected : Bool, isFocused : Bool } -> List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute value msg
+simpleRenderOption fn =
+    SimpleAttribute (\b -> { b | renderOption = Just fn })
+
+
+{-| Override the label renderer. -}
+simpleRenderLabel : (String -> Html.Html msg) -> SimpleAttribute value msg
+simpleRenderLabel fn =
+    SimpleAttribute (\b -> { b | renderLabel = Just fn })
+
+
+{-| Add extra HTML attributes to the root element. -}
+simpleHtmlAttributes : List (Html.Attribute msg) -> SimpleAttribute value msg
+simpleHtmlAttributes a =
+    SimpleAttribute (\b -> { b | htmlAttributes = b.htmlAttributes ++ a })

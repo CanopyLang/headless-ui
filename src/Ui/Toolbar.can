@@ -1,0 +1,458 @@
+module Ui.Toolbar exposing
+    ( State, Msg(..), OutMsg(..)
+    , ToolItem(..), Orientation(..)
+    , Config, ViewConfig
+    , init, update, view
+    , focusedIndex
+    , SimpleAttribute
+    , simple
+    , simpleTool, simpleToolDisabled, simpleSeparator
+    , simpleOrientation
+    , simpleOnMsg
+    , simpleRenderToolbar, simpleRenderItem, simpleRenderSeparator
+    , simpleHtmlAttributes
+    )
+
+{-| Accessible toolbar implementing the WAI-ARIA Toolbar pattern.
+
+Provides orientation-aware keyboard navigation (arrow keys cycle between
+tools, Home/End jump to first/last), correct ARIA roles (`toolbar`),
+roving tabindex, and separator skipping.
+
+# State
+@docs State, Msg, OutMsg
+
+# Configuration
+@docs ToolItem, Orientation, Config, ViewConfig
+
+# TEA
+@docs init, update, view
+
+# Queries
+@docs focusedIndex
+-}
+
+import Html
+import Html.Attributes as Attr
+import Html.Events as Events
+import Json.Decode as Decode
+import Ui.Internal.Id as Id
+import Ui.Internal.Keys as Keys
+import Ui.Internal.KeyHandler as KeyHandler
+
+
+-- TYPES
+
+
+{-| Opaque component state. Store in your model. -}
+type State
+    = State StateRecord
+
+
+type alias StateRecord =
+    { focusedIndex : Int
+    , itemCount : Int
+    }
+
+
+{-| A toolbar item: either an actionable tool or a visual separator.
+Separators are skipped during keyboard navigation. -}
+type ToolItem
+    = Tool { id : String, label : String, disabled : Bool }
+    | ToolSeparator
+
+
+{-| Toolbar layout direction, controlling which arrow keys navigate. -}
+type Orientation
+    = Horizontal
+    | Vertical
+
+
+{-| Internal messages. Delegate to `update`.
+
+- `FocusItem Int` — focus the tool at the given action index
+- `ActivateItem String` — activate the tool with the given ID
+- `MovePrev` / `MoveNext` — navigate to the previous/next tool
+- `MoveFirst` / `MoveLast` — jump to the first/last tool
+-}
+type Msg
+    = FocusItem Int
+    | ActivateItem String
+    | MovePrev
+    | MoveNext
+    | MoveFirst
+    | MoveLast
+
+
+{-| Meaningful events communicated to the parent.
+
+- `ItemActivated String` — a non-disabled tool was activated
+-}
+type OutMsg
+    = ItemActivated String
+
+
+{-| Component configuration. -}
+type alias Config =
+    { id : String
+    , items : List ToolItem
+    , orientation : Orientation
+    }
+
+
+{-| Rendering configuration. The parent provides functions that produce
+the actual HTML, receiving ARIA attributes to spread onto elements. -}
+type alias ViewConfig msg =
+    { toMsg : Msg -> msg
+    , toolbar : List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg
+    , item : ToolItem -> { isFocused : Bool } -> List (Html.Attribute msg) -> Html.Html msg
+    , separator : Html.Html msg
+    }
+
+
+-- INIT
+
+
+{-| Initialize toolbar state. Counts only actionable items (not
+separators) for navigation bounds. -}
+init : Config -> State
+init config =
+    State
+        { focusedIndex = 0
+        , itemCount = countToolItems config.items
+        }
+
+
+countToolItems : List ToolItem -> Int
+countToolItems items =
+    List.length (List.filter isToolItem items)
+
+
+isToolItem : ToolItem -> Bool
+isToolItem item =
+    case item of
+        Tool _ -> True
+        ToolSeparator -> False
+
+
+-- UPDATE
+
+
+{-| Process an internal message. Returns updated state and an optional
+OutMsg when a tool is activated. -}
+update : Msg -> State -> ( State, Maybe OutMsg )
+update msg (State state) =
+    case msg of
+        FocusItem idx ->
+            ( State { state | focusedIndex = idx }, Nothing )
+
+        ActivateItem itemId ->
+            ( State state, Just (ItemActivated itemId) )
+
+        MovePrev ->
+            let
+                newIndex =
+                    if state.focusedIndex <= 0 then
+                        state.itemCount - 1
+                    else
+                        state.focusedIndex - 1
+            in
+            ( State { state | focusedIndex = newIndex }, Nothing )
+
+        MoveNext ->
+            let
+                newIndex =
+                    if state.focusedIndex >= state.itemCount - 1 then
+                        0
+                    else
+                        state.focusedIndex + 1
+            in
+            ( State { state | focusedIndex = newIndex }, Nothing )
+
+        MoveFirst ->
+            ( State { state | focusedIndex = 0 }, Nothing )
+
+        MoveLast ->
+            ( State { state | focusedIndex = state.itemCount - 1 }, Nothing )
+
+
+-- QUERIES
+
+
+{-| Get the index of the currently focused tool within the list of
+actionable items (separators are not counted). -}
+focusedIndex : State -> Int
+focusedIndex (State state) =
+    state.focusedIndex
+
+
+-- VIEW
+
+
+{-| Render the toolbar with correct ARIA attributes, roving tabindex,
+and orientation-aware keyboard navigation. -}
+view : Config -> ViewConfig msg -> State -> Html.Html msg
+view config viewCfg (State state) =
+    let
+        orientStr =
+            case config.orientation of
+                Horizontal -> "horizontal"
+                Vertical -> "vertical"
+
+        toolbarAttrs =
+            [ Attr.attribute "role" "toolbar"
+            , Attr.attribute "aria-orientation" orientStr
+            , Attr.id config.id
+            ]
+
+        renderedItems =
+            viewItems config viewCfg state
+    in
+    viewCfg.toolbar toolbarAttrs renderedItems
+
+
+viewItems : Config -> ViewConfig msg -> StateRecord -> List (Html.Html msg)
+viewItems config viewCfg state =
+    viewItemsHelp config viewCfg state config.items 0
+
+
+viewItemsHelp : Config -> ViewConfig msg -> StateRecord -> List ToolItem -> Int -> List (Html.Html msg)
+viewItemsHelp config viewCfg state items actionIndex =
+    case items of
+        [] ->
+            []
+
+        ToolSeparator :: rest ->
+            viewCfg.separator :: viewItemsHelp config viewCfg state rest actionIndex
+
+        (Tool toolRec) :: rest ->
+            let
+                isFocused =
+                    actionIndex == state.focusedIndex
+
+                navPrev =
+                    case config.orientation of
+                        Horizontal -> Keys.arrowLeft
+                        Vertical -> Keys.arrowUp
+
+                navNext =
+                    case config.orientation of
+                        Horizontal -> Keys.arrowRight
+                        Vertical -> Keys.arrowDown
+
+                itemAttrs =
+                    [ Attr.id (Id.option config.id actionIndex)
+                    , Attr.attribute "aria-disabled" (KeyHandler.boolStr toolRec.disabled)
+                    , Attr.attribute "aria-label" toolRec.label
+                    , Attr.tabindex (if isFocused then 0 else -1)
+                    , if toolRec.disabled then
+                        Attr.class ""
+                      else
+                        Events.onClick (viewCfg.toMsg (ActivateItem toolRec.id))
+                    , Events.onFocus (viewCfg.toMsg (FocusItem actionIndex))
+                    , KeyHandler.preventDefaultOnKeyDown viewCfg.toMsg
+                        [ ( navPrev, MovePrev )
+                        , ( navNext, MoveNext )
+                        , ( Keys.home, MoveFirst )
+                        , ( Keys.end, MoveLast )
+                        , ( Keys.enter, ActivateItem toolRec.id )
+                        , ( Keys.space, ActivateItem toolRec.id )
+                        ]
+                    ]
+
+                rendered =
+                    viewCfg.item (Tool toolRec) { isFocused = isFocused } itemAttrs
+            in
+            rendered :: viewItemsHelp config viewCfg state rest (actionIndex + 1)
+
+
+-- BUILDER API
+
+
+{-| Opaque attribute for configuring the simple toolbar builder. -}
+type SimpleAttribute msg
+    = SimpleAttribute (ToolbarBuilder msg -> ToolbarBuilder msg)
+
+
+{-| Builder record holding all configuration for `simple`. -}
+type alias ToolbarBuilder msg =
+    { id : String
+    , items : List ToolItem
+    , orientation : Orientation
+    , toMsg : Maybe (Msg -> msg)
+    , renderToolbar : Maybe (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg)
+    , renderItem : Maybe (ToolItem -> { isFocused : Bool } -> List (Html.Attribute msg) -> Html.Html msg)
+    , renderSeparator : Maybe (Html.Html msg)
+    , htmlAttributes : List (Html.Attribute msg)
+    }
+
+
+{-| Render a toolbar with sensible defaults. When `simpleOnMsg` is
+provided the full interactive `view` is used; otherwise a static HTML
+representation is rendered. -}
+simple : String -> List (SimpleAttribute msg) -> State -> Html.Html msg
+simple id attrs state =
+    let
+        defaultBuilder =
+            { id = id
+            , items = []
+            , orientation = Horizontal
+            , toMsg = Nothing
+            , renderToolbar = Nothing
+            , renderItem = Nothing
+            , renderSeparator = Nothing
+            , htmlAttributes = []
+            }
+
+        builder =
+            List.foldl (\(SimpleAttribute fn) b -> fn b) defaultBuilder attrs
+
+        toolbarRenderer =
+            Maybe.withDefault (\a c -> Html.div a c) builder.renderToolbar
+
+        itemRenderer =
+            Maybe.withDefault
+                (\toolItem _ a ->
+                    case toolItem of
+                        Tool rec -> Html.button a [ Html.text rec.label ]
+                        ToolSeparator -> Html.span [] []
+                )
+                builder.renderItem
+
+        separatorRenderer =
+            Maybe.withDefault (Html.hr [] []) builder.renderSeparator
+    in
+    case builder.toMsg of
+        Just wrap ->
+            let
+                config =
+                    { id = builder.id
+                    , items = builder.items
+                    , orientation = builder.orientation
+                    }
+
+                viewCfg =
+                    { toMsg = wrap
+                    , toolbar = toolbarRenderer
+                    , item = itemRenderer
+                    , separator = separatorRenderer
+                    }
+            in
+            view config viewCfg state
+
+        Nothing ->
+            simpleStaticToolbar builder toolbarRenderer itemRenderer separatorRenderer state
+
+
+simpleStaticToolbar :
+    ToolbarBuilder msg
+    -> (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg)
+    -> (ToolItem -> { isFocused : Bool } -> List (Html.Attribute msg) -> Html.Html msg)
+    -> Html.Html msg
+    -> State
+    -> Html.Html msg
+simpleStaticToolbar builder toolbarRenderer itemRenderer separatorRenderer (State state) =
+    let
+        orientStr =
+            case builder.orientation of
+                Horizontal -> "horizontal"
+                Vertical -> "vertical"
+
+        toolbarAttrs =
+            [ Attr.attribute "role" "toolbar"
+            , Attr.attribute "aria-orientation" orientStr
+            , Attr.id builder.id
+            ] ++ builder.htmlAttributes
+
+        renderedItems =
+            staticToolbarItems builder itemRenderer separatorRenderer state builder.items 0
+    in
+    toolbarRenderer toolbarAttrs renderedItems
+
+
+staticToolbarItems :
+    ToolbarBuilder msg
+    -> (ToolItem -> { isFocused : Bool } -> List (Html.Attribute msg) -> Html.Html msg)
+    -> Html.Html msg
+    -> StateRecord
+    -> List ToolItem
+    -> Int
+    -> List (Html.Html msg)
+staticToolbarItems builder itemRenderer separatorRenderer state items actionIndex =
+    case items of
+        [] ->
+            []
+
+        ToolSeparator :: rest ->
+            separatorRenderer :: staticToolbarItems builder itemRenderer separatorRenderer state rest actionIndex
+
+        (Tool toolRec) :: rest ->
+            let
+                isFocused =
+                    actionIndex == state.focusedIndex
+
+                itemAttrs =
+                    [ Attr.id (Id.option builder.id actionIndex)
+                    , Attr.attribute "aria-disabled" (KeyHandler.boolStr toolRec.disabled)
+                    , Attr.attribute "aria-label" toolRec.label
+                    , Attr.tabindex (if isFocused then 0 else -1)
+                    ]
+
+                rendered =
+                    itemRenderer (Tool toolRec) { isFocused = isFocused } itemAttrs
+            in
+            rendered :: staticToolbarItems builder itemRenderer separatorRenderer state rest (actionIndex + 1)
+
+
+{-| Add a tool item. -}
+simpleTool : String -> String -> SimpleAttribute msg
+simpleTool toolId label =
+    SimpleAttribute (\b -> { b | items = b.items ++ [ Tool { id = toolId, label = label, disabled = False } ] })
+
+
+{-| Add a disabled tool item. -}
+simpleToolDisabled : String -> String -> SimpleAttribute msg
+simpleToolDisabled toolId label =
+    SimpleAttribute (\b -> { b | items = b.items ++ [ Tool { id = toolId, label = label, disabled = True } ] })
+
+
+{-| Add a separator between tools. -}
+simpleSeparator : SimpleAttribute msg
+simpleSeparator =
+    SimpleAttribute (\b -> { b | items = b.items ++ [ ToolSeparator ] })
+
+
+{-| Set the toolbar orientation. -}
+simpleOrientation : Orientation -> SimpleAttribute msg
+simpleOrientation o =
+    SimpleAttribute (\b -> { b | orientation = o })
+
+
+{-| Provide a message wrapper to enable interactive behaviour. -}
+simpleOnMsg : (Msg -> msg) -> SimpleAttribute msg
+simpleOnMsg wrap =
+    SimpleAttribute (\b -> { b | toMsg = Just wrap })
+
+
+{-| Override the toolbar container renderer. -}
+simpleRenderToolbar : (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderToolbar fn =
+    SimpleAttribute (\b -> { b | renderToolbar = Just fn })
+
+
+{-| Override the tool item renderer. -}
+simpleRenderItem : (ToolItem -> { isFocused : Bool } -> List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderItem fn =
+    SimpleAttribute (\b -> { b | renderItem = Just fn })
+
+
+{-| Override the separator renderer. -}
+simpleRenderSeparator : Html.Html msg -> SimpleAttribute msg
+simpleRenderSeparator el =
+    SimpleAttribute (\b -> { b | renderSeparator = Just el })
+
+
+{-| Add extra HTML attributes to the root element. -}
+simpleHtmlAttributes : List (Html.Attribute msg) -> SimpleAttribute msg
+simpleHtmlAttributes a =
+    SimpleAttribute (\b -> { b | htmlAttributes = b.htmlAttributes ++ a })

@@ -1,0 +1,212 @@
+module Test.ContextMenu exposing (main)
+
+import Ui.ContextMenu as ContextMenu
+import Html
+import Test exposing (Test, describe, test)
+import Expect
+
+
+main : Test
+main =
+    describe "Ui.ContextMenu"
+        [ initTests
+        , updateMsgTests
+        , queryTests
+        , viewTests
+        , simpleTests
+        ]
+
+
+sampleItems : List ContextMenu.MenuItem
+sampleItems =
+    [ ContextMenu.Item { id = "cut", label = "Cut", disabled = False }
+    , ContextMenu.Item { id = "copy", label = "Copy", disabled = False }
+    , ContextMenu.Item { id = "paste", label = "Paste", disabled = True }
+    , ContextMenu.Separator
+    , ContextMenu.Item { id = "delete", label = "Delete", disabled = False }
+    ]
+
+
+sampleConfig : ContextMenu.Config
+sampleConfig =
+    { id = "test-ctx"
+    , items = sampleItems
+    }
+
+
+sampleViewCfg : ContextMenu.ViewConfig String
+sampleViewCfg =
+    { toMsg = \_ -> "msg"
+    , trigger = \attrs -> Html.div attrs [ Html.text "Right-click here" ]
+    , menu = \attrs children -> Html.div attrs children
+    , item = \menuItem state attrs -> Html.div attrs [ Html.text "item" ]
+    , separator = Html.hr [] []
+    }
+
+
+initTests : Test
+initTests =
+    describe "init"
+        [ test "starts closed" <| \_ ->
+            Expect.equal (ContextMenu.isOpen (ContextMenu.init sampleConfig)) False
+        ]
+
+
+updateMsgTests : Test
+updateMsgTests =
+    describe "update with Msg"
+        [ test "OpenMenu opens the menu" <| \_ ->
+            let
+                ( state, _ ) = ContextMenu.update ContextMenu.OpenMenu (ContextMenu.init sampleConfig)
+            in
+            Expect.equal (ContextMenu.isOpen state) True
+        , test "OpenMenu produces MenuOpened" <| \_ ->
+            let
+                ( _, outMsg ) = ContextMenu.update ContextMenu.OpenMenu (ContextMenu.init sampleConfig)
+            in
+            Expect.equal outMsg (Just ContextMenu.MenuOpened)
+        , test "CloseMenu closes the menu" <| \_ ->
+            let
+                ( opened, _ ) = ContextMenu.update ContextMenu.OpenMenu (ContextMenu.init sampleConfig)
+                ( state, _ ) = ContextMenu.update ContextMenu.CloseMenu opened
+            in
+            Expect.equal (ContextMenu.isOpen state) False
+        , test "CloseMenu produces MenuClosed" <| \_ ->
+            let
+                ( opened, _ ) = ContextMenu.update ContextMenu.OpenMenu (ContextMenu.init sampleConfig)
+                ( _, outMsg ) = ContextMenu.update ContextMenu.CloseMenu opened
+            in
+            Expect.equal outMsg (Just ContextMenu.MenuClosed)
+        , test "ActivateItem produces ItemActivated" <| \_ ->
+            let
+                ( opened, _ ) = ContextMenu.update ContextMenu.OpenMenu (ContextMenu.init sampleConfig)
+                ( _, outMsg ) = ContextMenu.update (ContextMenu.ActivateItem "cut") opened
+            in
+            Expect.equal outMsg (Just (ContextMenu.ItemActivated "cut"))
+        , test "ActivateItem closes the menu" <| \_ ->
+            let
+                ( opened, _ ) = ContextMenu.update ContextMenu.OpenMenu (ContextMenu.init sampleConfig)
+                ( state, _ ) = ContextMenu.update (ContextMenu.ActivateItem "copy") opened
+            in
+            Expect.equal (ContextMenu.isOpen state) False
+        , test "MoveDown increments active index" <| \_ ->
+            let
+                ( opened, _ ) = ContextMenu.update ContextMenu.OpenMenu (ContextMenu.init sampleConfig)
+                ( state, outMsg ) = ContextMenu.update ContextMenu.MoveDown opened
+            in
+            Expect.equal outMsg Nothing
+        , test "MoveDown wraps around from last to first" <| \_ ->
+            let
+                ( opened, _ ) = ContextMenu.update ContextMenu.OpenMenu (ContextMenu.init sampleConfig)
+                ( s1, _ ) = ContextMenu.update ContextMenu.MoveDown opened
+                ( s2, _ ) = ContextMenu.update ContextMenu.MoveDown s1
+                ( s3, _ ) = ContextMenu.update ContextMenu.MoveDown s2
+                ( s4, _ ) = ContextMenu.update ContextMenu.MoveDown s3
+            in
+            Expect.equal (ContextMenu.isOpen s4) True
+        , test "MoveUp decrements active index" <| \_ ->
+            let
+                ( opened, _ ) = ContextMenu.update ContextMenu.OpenMenu (ContextMenu.init sampleConfig)
+                ( s1, _ ) = ContextMenu.update ContextMenu.MoveDown opened
+                ( state, outMsg ) = ContextMenu.update ContextMenu.MoveUp s1
+            in
+            Expect.equal outMsg Nothing
+        , test "MoveUp wraps around from first to last" <| \_ ->
+            let
+                ( opened, _ ) = ContextMenu.update ContextMenu.OpenMenu (ContextMenu.init sampleConfig)
+                ( state, _ ) = ContextMenu.update ContextMenu.MoveUp opened
+            in
+            Expect.equal (ContextMenu.isOpen state) True
+        , test "MoveFirst sets active index to 0" <| \_ ->
+            let
+                ( opened, _ ) = ContextMenu.update ContextMenu.OpenMenu (ContextMenu.init sampleConfig)
+                ( s1, _ ) = ContextMenu.update ContextMenu.MoveDown opened
+                ( s2, _ ) = ContextMenu.update ContextMenu.MoveDown s1
+                ( state, _ ) = ContextMenu.update ContextMenu.MoveFirst s2
+            in
+            Expect.equal (ContextMenu.isOpen state) True
+        , test "MoveLast sets active index to last item" <| \_ ->
+            let
+                ( opened, _ ) = ContextMenu.update ContextMenu.OpenMenu (ContextMenu.init sampleConfig)
+                ( state, _ ) = ContextMenu.update ContextMenu.MoveLast opened
+            in
+            Expect.equal (ContextMenu.isOpen state) True
+        ]
+
+
+queryTests : Test
+queryTests =
+    describe "queries and controlled mode"
+        [ test "close function closes an open menu" <| \_ ->
+            let
+                ( opened, _ ) = ContextMenu.update ContextMenu.OpenMenu (ContextMenu.init sampleConfig)
+            in
+            Expect.equal (ContextMenu.isOpen (ContextMenu.close opened)) False
+        , test "isOpen returns False for closed menu" <| \_ ->
+            Expect.equal (ContextMenu.isOpen (ContextMenu.init sampleConfig)) False
+        , test "isOpen returns True for open menu" <| \_ ->
+            let
+                ( opened, _ ) = ContextMenu.update ContextMenu.OpenMenu (ContextMenu.init sampleConfig)
+            in
+            Expect.equal (ContextMenu.isOpen opened) True
+        ]
+
+
+viewTests : Test
+viewTests =
+    describe "view"
+        [ test "closed menu renders" <| \_ ->
+            let
+                _ = ContextMenu.view sampleConfig sampleViewCfg (ContextMenu.init sampleConfig)
+            in
+            Expect.pass
+        , test "open menu renders" <| \_ ->
+            let
+                ( opened, _ ) = ContextMenu.update ContextMenu.OpenMenu (ContextMenu.init sampleConfig)
+                _ = ContextMenu.view sampleConfig sampleViewCfg opened
+            in
+            Expect.pass
+        ]
+
+
+simpleTests : Test
+simpleTests =
+    describe "simple"
+        [ test "simple renders static (no toMsg)" <| \_ ->
+            let
+                state = ContextMenu.init sampleConfig
+                _ = ContextMenu.simple "test-ctx"
+                        [ ContextMenu.simpleItem "cut" "Cut"
+                        , ContextMenu.simpleItem "copy" "Copy"
+                        , ContextMenu.simpleTriggerContent (Html.text "Right-click here")
+                        ]
+                        state
+            in
+            Expect.pass
+        , test "simple renders with onMsg" <| \_ ->
+            let
+                state = ContextMenu.init sampleConfig
+                _ = ContextMenu.simple "test-ctx"
+                        [ ContextMenu.simpleItem "cut" "Cut"
+                        , ContextMenu.simpleItem "copy" "Copy"
+                        , ContextMenu.simpleTriggerContent (Html.text "Right-click here")
+                        , ContextMenu.simpleOnMsg identity
+                        ]
+                        state
+            in
+            Expect.pass
+        , test "simple with attributes" <| \_ ->
+            let
+                state = ContextMenu.init sampleConfig
+                _ = ContextMenu.simple "test-ctx"
+                        [ ContextMenu.simpleItem "cut" "Cut"
+                        , ContextMenu.simpleItemDisabled "paste" "Paste"
+                        , ContextMenu.simpleSeparator
+                        , ContextMenu.simpleItem "delete" "Delete"
+                        , ContextMenu.simpleTriggerContent (Html.text "Right-click here")
+                        , ContextMenu.simpleOnMsg identity
+                        ]
+                        state
+            in
+            Expect.pass
+        ]

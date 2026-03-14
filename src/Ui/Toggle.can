@@ -1,0 +1,292 @@
+module Ui.Toggle exposing
+    ( State, Msg(..), OutMsg(..)
+    , Config, ViewConfig
+    , init, update, view
+    , isPressed, toggle
+    , SimpleAttribute
+    , simple
+    , simpleLabel, simpleDisabled, simpleOnMsg
+    , simpleRenderButton, simpleHtmlAttributes
+    )
+
+{-| Accessible stateful toggle button implementing the WAI-ARIA
+pressed button pattern.
+
+Provides a binary pressed/unpressed control with correct
+`aria-pressed` state, and keyboard activation via Enter and Space keys.
+
+# State
+@docs State, Msg, OutMsg
+
+# Configuration
+@docs Config, ViewConfig
+
+# TEA
+@docs init, update, view
+
+# Queries and Manipulation
+@docs isPressed, toggle
+-}
+
+import Html
+import Html.Attributes as Attr
+import Html.Events as Events
+import Json.Decode as Decode
+import Ui.Internal.Id as Id
+import Ui.Internal.Keys as Keys
+import Ui.Internal.KeyHandler as KeyHandler
+
+
+-- TYPES
+
+
+{-| Opaque component state. Store in your model. -}
+type State
+    = State StateRecord
+
+
+type alias StateRecord =
+    { pressed : Bool
+    }
+
+
+{-| Internal messages. Delegate to `update`.
+
+- `TogglePressed` — flips the pressed state
+- `SetPressed Bool` — sets the pressed state to a specific value
+-}
+type Msg
+    = TogglePressed
+    | SetPressed Bool
+
+
+{-| Meaningful events communicated to the parent when the toggle changes.
+
+- `Toggled Bool` — carries the new pressed state after a change
+-}
+type OutMsg
+    = Toggled Bool
+
+
+{-| Component configuration. Passed to `view` to provide identity and
+accessibility metadata. -}
+type alias Config =
+    { id : String
+    , disabled : Bool
+    }
+
+
+{-| Rendering configuration. The parent provides a function that produces
+the actual HTML button, receiving ARIA attributes to spread onto it. -}
+type alias ViewConfig msg =
+    { toMsg : Msg -> msg
+    , button : { isPressed : Bool } -> List (Html.Attribute msg) -> Html.Html msg
+    }
+
+
+-- INIT
+
+
+{-| Initialize toggle state with the given pressed value. -}
+init : { pressed : Bool } -> State
+init opts =
+    State { pressed = opts.pressed }
+
+
+-- UPDATE
+
+
+{-| Process an internal message. Returns updated state and an optional
+OutMsg when the pressed state changes. -}
+update : Msg -> State -> ( State, Maybe OutMsg )
+update msg (State state) =
+    case msg of
+        TogglePressed ->
+            let
+                newPressed =
+                    not state.pressed
+            in
+            ( State { state | pressed = newPressed }
+            , Just (Toggled newPressed)
+            )
+
+        SetPressed val ->
+            if val == state.pressed then
+                ( State state, Nothing )
+            else
+                ( State { state | pressed = val }
+                , Just (Toggled val)
+                )
+
+
+-- QUERIES
+
+
+{-| Query whether the toggle is currently pressed. -}
+isPressed : State -> Bool
+isPressed (State state) =
+    state.pressed
+
+
+{-| Flip the pressed state programmatically. -}
+toggle : State -> State
+toggle (State state) =
+    State { state | pressed = not state.pressed }
+
+
+-- VIEW
+
+
+{-| Render the toggle button with correct ARIA attributes. The button
+element receives `aria-pressed`, `aria-disabled`, and keyboard handlers
+for Enter and Space. -}
+view : Config -> ViewConfig msg -> State -> Html.Html msg
+view config viewCfg (State state) =
+    let
+        buttonAttrs =
+            [ Attr.attribute "aria-pressed" (KeyHandler.boolStr state.pressed)
+            , Attr.attribute "aria-disabled" (KeyHandler.boolStr config.disabled)
+            , Attr.id config.id
+            , Attr.tabindex 0
+            , if config.disabled then
+                Attr.class ""
+              else
+                Events.onClick (viewCfg.toMsg TogglePressed)
+            , if config.disabled then
+                Attr.class ""
+              else
+                KeyHandler.preventDefaultOnKeyDown viewCfg.toMsg
+                    [ ( Keys.enter, TogglePressed )
+                    , ( Keys.space, TogglePressed )
+                    ]
+            ]
+    in
+    viewCfg.button { isPressed = state.pressed } buttonAttrs
+
+
+
+-- SIMPLE BUILDER API
+
+
+{-| Opaque attribute type for the builder-style `simple` API. -}
+type SimpleAttribute msg
+    = SimpleAttribute (ToggleBuilder msg -> ToggleBuilder msg)
+
+
+{-| Builder record holding all configuration for a simple toggle. -}
+type alias ToggleBuilder msg =
+    { id : String
+    , label : String
+    , disabled : Bool
+    , toMsg : Maybe (Msg -> msg)
+    , renderButton : Maybe ({ isPressed : Bool } -> List (Html.Attribute msg) -> Html.Html msg)
+    , htmlAttributes : List (Html.Attribute msg)
+    }
+
+
+defaultToggleBuilder : String -> ToggleBuilder msg
+defaultToggleBuilder id =
+    { id = id
+    , label = ""
+    , disabled = False
+    , toMsg = Nothing
+    , renderButton = Nothing
+    , htmlAttributes = []
+    }
+
+
+applySimpleAttr : SimpleAttribute msg -> ToggleBuilder msg -> ToggleBuilder msg
+applySimpleAttr (SimpleAttribute f) builder =
+    f builder
+
+
+{-| Render a toggle using the builder API.
+
+The first argument is the component ID. The second is a list of
+`SimpleAttribute` modifiers. The third is the component state.
+
+    Ui.Toggle.simple "my-toggle"
+        [ Ui.Toggle.simpleLabel "Dark mode"
+        , Ui.Toggle.simpleOnMsg ToggleMsg
+        ]
+        model.toggleState
+-}
+simple : String -> List (SimpleAttribute msg) -> State -> Html.Html msg
+simple id attrs state =
+    let
+        builder =
+            List.foldl applySimpleAttr (defaultToggleBuilder id) attrs
+    in
+    case builder.toMsg of
+        Nothing ->
+            simpleStaticView builder state
+
+        Just toMsg ->
+            let
+                config =
+                    { id = builder.id
+                    , disabled = builder.disabled
+                    }
+
+                defaultButton pressedState buttonAttrs =
+                    Html.button (buttonAttrs ++ builder.htmlAttributes) [ Html.text builder.label ]
+
+                buttonRenderer =
+                    Maybe.withDefault defaultButton builder.renderButton
+
+                viewCfg =
+                    { toMsg = toMsg
+                    , button = buttonRenderer
+                    }
+            in
+            view config viewCfg state
+
+
+simpleStaticView : ToggleBuilder msg -> State -> Html.Html msg
+simpleStaticView builder (State state) =
+    let
+        buttonAttrs =
+            [ Attr.attribute "aria-pressed" (KeyHandler.boolStr state.pressed)
+            , Attr.attribute "aria-disabled" "true"
+            , Attr.id builder.id
+            , Attr.tabindex 0
+            ]
+                ++ builder.htmlAttributes
+    in
+    case builder.renderButton of
+        Just render ->
+            render { isPressed = state.pressed } buttonAttrs
+
+        Nothing ->
+            Html.button buttonAttrs [ Html.text builder.label ]
+
+
+{-| Set the button label text in the simple API. -}
+simpleLabel : String -> SimpleAttribute msg
+simpleLabel label =
+    SimpleAttribute (\b -> { b | label = label })
+
+
+{-| Mark the toggle as disabled in the simple API. -}
+simpleDisabled : SimpleAttribute msg
+simpleDisabled =
+    SimpleAttribute (\b -> { b | disabled = True })
+
+
+{-| Set the message wrapper function in the simple API. This is required
+for the toggle to be interactive. -}
+simpleOnMsg : (Msg -> msg) -> SimpleAttribute msg
+simpleOnMsg toMsg =
+    SimpleAttribute (\b -> { b | toMsg = Just toMsg })
+
+
+{-| Override the default button renderer in the simple API. -}
+simpleRenderButton : ({ isPressed : Bool } -> List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderButton render =
+    SimpleAttribute (\b -> { b | renderButton = Just render })
+
+
+{-| Add raw HTML attributes in the simple API. -}
+simpleHtmlAttributes : List (Html.Attribute msg) -> SimpleAttribute msg
+simpleHtmlAttributes htmlAttrs =
+    SimpleAttribute (\b -> { b | htmlAttributes = b.htmlAttributes ++ htmlAttrs })

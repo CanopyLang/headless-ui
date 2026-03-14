@@ -1,0 +1,652 @@
+module Ui.TreeView exposing
+    ( State, Msg(..), OutMsg(..)
+    , TreeNode(..), Config, ViewConfig
+    , init, update, view
+    , expandedNodes, expandNode, collapseNode, toggleNode
+    , selectedNode
+    , SimpleAttribute
+    , simple
+    , simpleNode
+    , simpleOnMsg
+    , simpleRenderTree, simpleRenderNode
+    , simpleHtmlAttributes
+    )
+
+{-| Accessible tree view implementing the WAI-ARIA Tree View pattern.
+
+Provides keyboard navigation (arrow keys for traversal, Enter to select,
+Space to toggle expand, Right to expand/descend, Left to collapse/ascend),
+correct ARIA roles (`tree`, `treeitem`, `group`), and proper
+`aria-expanded`, `aria-selected`, `aria-level`, `aria-setsize`,
+and `aria-posinset` attributes.
+
+# State
+@docs State, Msg, OutMsg
+
+# Configuration
+@docs TreeNode, Config, ViewConfig
+
+# TEA
+@docs init, update, view
+
+# Queries and Manipulation
+@docs expandedNodes, expandNode, collapseNode, toggleNode
+@docs selectedNode
+-}
+
+import Html
+import Html.Attributes as Attr
+import Html.Events as Events
+import Json.Decode as Decode
+import Ui.Internal.Id as Id
+import Ui.Internal.Keys as Keys
+import Ui.Internal.KeyHandler as KeyHandler
+import Ui.Internal.ListNav as ListNav
+
+
+-- TYPES
+
+
+{-| Opaque component state. Store in your model. -}
+type State
+    = State StateRecord
+
+
+type alias StateRecord =
+    { expanded : List String
+    , selected : Maybe String
+    , focused : Maybe String
+    }
+
+
+{-| A recursive tree node definition. Each node has an ID, label,
+optional children, and a disabled flag. -}
+type TreeNode
+    = TreeNode { id : String, label : String, children : List TreeNode, disabled : Bool }
+
+
+{-| Internal messages. Delegate to `update`.
+
+- `ToggleNode String` — expand or collapse a node
+- `SelectNode String` — select a node
+- `FocusNode String` — move focus to a node
+- `ExpandNode String` — expand a node (no-op if already expanded)
+- `CollapseNode String` — collapse a node (no-op if already collapsed)
+-}
+type Msg
+    = ToggleNode String
+    | SelectNode String
+    | FocusNode String
+    | ExpandNode String
+    | CollapseNode String
+
+
+{-| Meaningful events communicated to the parent.
+
+- `NodeSelected String` — a node was selected via Enter
+- `NodeToggled String Bool` — a node's expanded state changed (Bool is the new state)
+-}
+type OutMsg
+    = NodeSelected String
+    | NodeToggled String Bool
+
+
+{-| Component configuration. -}
+type alias Config =
+    { id : String
+    , nodes : List TreeNode
+    }
+
+
+{-| Rendering configuration. The parent provides functions that produce
+the actual HTML, receiving ARIA attributes to spread onto elements.
+
+The `node` function receives the tree node, its state (expanded, selected,
+level), ARIA attributes, and pre-rendered children to place within the item. -}
+type alias ViewConfig msg =
+    { toMsg : Msg -> msg
+    , tree : List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg
+    , node :
+        TreeNode
+        -> { isExpanded : Bool, isSelected : Bool, level : Int }
+        -> List (Html.Attribute msg)
+        -> List (Html.Html msg)
+        -> Html.Html msg
+    }
+
+
+-- INIT
+
+
+{-| Initialize tree view state with no expanded or selected nodes. -}
+init : Config -> State
+init _ =
+    State
+        { expanded = []
+        , selected = Nothing
+        , focused = Nothing
+        }
+
+
+-- UPDATE
+
+
+{-| Process an internal message. Returns updated state and an optional
+OutMsg when a node is selected or toggled. -}
+update : Msg -> State -> ( State, Maybe OutMsg )
+update msg (State state) =
+    case msg of
+        ToggleNode nodeId ->
+            let
+                isCurrentlyExpanded =
+                    List.member nodeId state.expanded
+
+                newExpanded =
+                    if isCurrentlyExpanded then
+                        List.filter (\s -> s /= nodeId) state.expanded
+                    else
+                        nodeId :: state.expanded
+
+                nowOpen =
+                    not isCurrentlyExpanded
+            in
+            ( State { state | expanded = newExpanded, focused = Just nodeId }
+            , Just (NodeToggled nodeId nowOpen)
+            )
+
+        SelectNode nodeId ->
+            ( State { state | selected = Just nodeId, focused = Just nodeId }
+            , Just (NodeSelected nodeId)
+            )
+
+        FocusNode nodeId ->
+            ( State { state | focused = Just nodeId }, Nothing )
+
+        ExpandNode nodeId ->
+            if List.member nodeId state.expanded then
+                ( State { state | focused = Just nodeId }, Nothing )
+            else
+                ( State { state | expanded = nodeId :: state.expanded, focused = Just nodeId }
+                , Just (NodeToggled nodeId True)
+                )
+
+        CollapseNode nodeId ->
+            if List.member nodeId state.expanded then
+                ( State { state | expanded = List.filter (\s -> s /= nodeId) state.expanded, focused = Just nodeId }
+                , Just (NodeToggled nodeId False)
+                )
+            else
+                ( State { state | focused = Just nodeId }, Nothing )
+
+
+-- QUERIES
+
+
+{-| Get the list of currently expanded node IDs. -}
+expandedNodes : State -> List String
+expandedNodes (State state) =
+    state.expanded
+
+
+{-| Programmatically expand a node by ID. No-op if already expanded. -}
+expandNode : String -> State -> State
+expandNode nodeId (State state) =
+    if List.member nodeId state.expanded then
+        State state
+    else
+        State { state | expanded = nodeId :: state.expanded }
+
+
+{-| Programmatically collapse a node by ID. No-op if already collapsed. -}
+collapseNode : String -> State -> State
+collapseNode nodeId (State state) =
+    State { state | expanded = List.filter (\s -> s /= nodeId) state.expanded }
+
+
+{-| Toggle a node's expanded state by ID. -}
+toggleNode : String -> State -> State
+toggleNode nodeId (State state) =
+    if List.member nodeId state.expanded then
+        collapseNode nodeId (State state)
+    else
+        expandNode nodeId (State state)
+
+
+{-| Get the currently selected node ID, if any. -}
+selectedNode : State -> Maybe String
+selectedNode (State state) =
+    state.selected
+
+
+-- VIEW
+
+
+{-| Render the tree view with correct ARIA roles and attributes.
+Nodes are rendered recursively, with children wrapped in `role="group"`. -}
+view : Config -> ViewConfig msg -> State -> Html.Html msg
+view config viewCfg (State state) =
+    let
+        treeAttrs =
+            [ Attr.attribute "role" "tree"
+            , Attr.id config.id
+            ]
+
+        setSize =
+            List.length config.nodes
+
+        visibleIds =
+            flattenVisible config.nodes state.expanded
+
+        renderedNodes =
+            viewNodeList config viewCfg state config.nodes 1 setSize visibleIds
+    in
+    viewCfg.tree treeAttrs renderedNodes
+
+
+viewNodeList : Config -> ViewConfig msg -> StateRecord -> List TreeNode -> Int -> Int -> List String -> List (Html.Html msg)
+viewNodeList config viewCfg state nodes level setSize visibleIds =
+    viewNodeListHelp config viewCfg state nodes level setSize 1 visibleIds
+
+
+viewNodeListHelp : Config -> ViewConfig msg -> StateRecord -> List TreeNode -> Int -> Int -> Int -> List String -> List (Html.Html msg)
+viewNodeListHelp config viewCfg state nodes level setSize posIndex visibleIds =
+    case nodes of
+        [] ->
+            []
+
+        node :: rest ->
+            let
+                rendered =
+                    viewNode config viewCfg state node level setSize posIndex visibleIds
+
+                remaining =
+                    viewNodeListHelp config viewCfg state rest level setSize (posIndex + 1) visibleIds
+            in
+            rendered :: remaining
+
+
+viewNode : Config -> ViewConfig msg -> StateRecord -> TreeNode -> Int -> Int -> Int -> List String -> Html.Html msg
+viewNode config viewCfg state (TreeNode nodeRec) level setSize posIndex visibleIds =
+    let
+        hasChildren =
+            not (List.isEmpty nodeRec.children)
+
+        isExpanded =
+            List.member nodeRec.id state.expanded
+
+        isSelected =
+            state.selected == Just nodeRec.id
+
+        isFocused =
+            state.focused == Just nodeRec.id
+
+        childSetSize =
+            List.length nodeRec.children
+
+        childNodes =
+            if hasChildren && isExpanded then
+                [ Html.div [ Attr.attribute "role" "group" ]
+                    (viewNodeList config viewCfg state nodeRec.children (level + 1) childSetSize visibleIds)
+                ]
+            else
+                []
+
+        firstChildId =
+            case nodeRec.children of
+                (TreeNode firstChild) :: _ -> Just firstChild.id
+                [] -> Nothing
+
+        parentId =
+            findParentId config.nodes nodeRec.id
+
+        nextVisibleId =
+            findNextInList nodeRec.id visibleIds
+
+        prevVisibleId =
+            findPrevInList nodeRec.id visibleIds
+
+        firstVisible =
+            Maybe.withDefault nodeRec.id (ListNav.firstElement visibleIds)
+
+        lastVisible =
+            Maybe.withDefault nodeRec.id (ListNav.lastElement visibleIds)
+
+        rightMsg =
+            if hasChildren && not isExpanded then
+                ExpandNode nodeRec.id
+            else
+                case firstChildId of
+                    Just childId -> FocusNode childId
+                    Nothing -> FocusNode nodeRec.id
+
+        leftMsg =
+            if hasChildren && isExpanded then
+                CollapseNode nodeRec.id
+            else
+                case parentId of
+                    Just pid -> FocusNode pid
+                    Nothing -> FocusNode nodeRec.id
+
+        nodeAttrs =
+            [ Attr.attribute "role" "treeitem"
+            , Attr.id (Id.treeItem config.id nodeRec.id)
+            , Attr.attribute "aria-selected" (KeyHandler.boolStr isSelected)
+            , Attr.attribute "aria-level" (String.fromInt level)
+            , Attr.attribute "aria-setsize" (String.fromInt setSize)
+            , Attr.attribute "aria-posinset" (String.fromInt posIndex)
+            , Attr.attribute "aria-disabled" (KeyHandler.boolStr nodeRec.disabled)
+            , Attr.tabindex (if isFocused then 0 else -1)
+            , if hasChildren then
+                Attr.attribute "aria-expanded" (KeyHandler.boolStr isExpanded)
+              else
+                Attr.class ""
+            , Events.onClick (viewCfg.toMsg (SelectNode nodeRec.id))
+            , KeyHandler.preventDefaultOnKeyDown viewCfg.toMsg
+                [ ( Keys.enter, SelectNode nodeRec.id )
+                , ( Keys.space, ToggleNode nodeRec.id )
+                , ( Keys.arrowRight, rightMsg )
+                , ( Keys.arrowLeft, leftMsg )
+                , ( Keys.arrowDown, FocusNode (Maybe.withDefault nodeRec.id nextVisibleId) )
+                , ( Keys.arrowUp, FocusNode (Maybe.withDefault nodeRec.id prevVisibleId) )
+                , ( Keys.home, FocusNode firstVisible )
+                , ( Keys.end, FocusNode lastVisible )
+                ]
+            ]
+    in
+    viewCfg.node (TreeNode nodeRec)
+        { isExpanded = isExpanded, isSelected = isSelected, level = level }
+        nodeAttrs
+        childNodes
+
+
+-- TREE NAVIGATION HELPERS
+
+
+{-| Flatten the visible tree into a list of node IDs, respecting which
+nodes are currently expanded. Only expanded nodes' children are included. -}
+flattenVisible : List TreeNode -> List String -> List String
+flattenVisible nodes expanded =
+    case nodes of
+        [] ->
+            []
+
+        (TreeNode nodeRec) :: rest ->
+            let
+                childIds =
+                    if List.member nodeRec.id expanded && not (List.isEmpty nodeRec.children) then
+                        flattenVisible nodeRec.children expanded
+                    else
+                        []
+            in
+            nodeRec.id :: childIds ++ flattenVisible rest expanded
+
+
+{-| Find the next ID in a flat list after the given ID. Returns Nothing
+if the ID is last or not found. -}
+findNextInList : String -> List String -> Maybe String
+findNextInList current ids =
+    case ids of
+        [] ->
+            Nothing
+
+        [ _ ] ->
+            Nothing
+
+        x :: y :: rest ->
+            if x == current then
+                Just y
+            else
+                findNextInList current (y :: rest)
+
+
+{-| Find the previous ID in a flat list before the given ID. Returns
+Nothing if the ID is first or not found. -}
+findPrevInList : String -> List String -> Maybe String
+findPrevInList current ids =
+    findPrevInListHelp current ids Nothing
+
+
+findPrevInListHelp : String -> List String -> Maybe String -> Maybe String
+findPrevInListHelp current ids prev =
+    case ids of
+        [] ->
+            Nothing
+
+        x :: rest ->
+            if x == current then
+                prev
+            else
+                findPrevInListHelp current rest (Just x)
+
+
+{-| Find the parent node ID of a given node within the tree. Returns
+Nothing if the node is at the root level. -}
+findParentId : List TreeNode -> String -> Maybe String
+findParentId nodes targetId =
+    findParentIdHelp nodes targetId Nothing
+
+
+findParentIdHelp : List TreeNode -> String -> Maybe String -> Maybe String
+findParentIdHelp nodes targetId currentParent =
+    case nodes of
+        [] ->
+            Nothing
+
+        (TreeNode nodeRec) :: rest ->
+            if nodeRec.id == targetId then
+                currentParent
+            else
+                case findParentIdHelp nodeRec.children targetId (Just nodeRec.id) of
+                    Just found ->
+                        Just found
+
+                    Nothing ->
+                        findParentIdHelp rest targetId currentParent
+
+
+-- BUILDER API
+
+
+{-| Opaque attribute for configuring the simple tree view builder. -}
+type SimpleAttribute msg
+    = SimpleAttribute (TreeViewBuilder msg -> TreeViewBuilder msg)
+
+
+{-| Builder record holding all configuration for `simple`. -}
+type alias TreeViewBuilder msg =
+    { id : String
+    , nodes : List TreeNode
+    , toMsg : Maybe (Msg -> msg)
+    , renderTree : Maybe (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg)
+    , renderNode : Maybe (TreeNode -> { isExpanded : Bool, isSelected : Bool, level : Int } -> List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg)
+    , htmlAttributes : List (Html.Attribute msg)
+    }
+
+
+{-| Render a tree view with sensible defaults. When `simpleOnMsg` is
+provided the full interactive `view` is used; otherwise a static HTML
+representation is rendered. -}
+simple : String -> List (SimpleAttribute msg) -> State -> Html.Html msg
+simple id attrs state =
+    let
+        defaultBuilder =
+            { id = id
+            , nodes = []
+            , toMsg = Nothing
+            , renderTree = Nothing
+            , renderNode = Nothing
+            , htmlAttributes = []
+            }
+
+        builder =
+            List.foldl (\(SimpleAttribute fn) b -> fn b) defaultBuilder attrs
+
+        treeRenderer =
+            Maybe.withDefault (\a c -> Html.div a c) builder.renderTree
+
+        nodeRenderer =
+            Maybe.withDefault
+                (\(TreeNode rec) st a children ->
+                    Html.div a (Html.span [] [ Html.text rec.label ] :: children)
+                )
+                builder.renderNode
+    in
+    case builder.toMsg of
+        Just wrap ->
+            let
+                config =
+                    { id = builder.id
+                    , nodes = builder.nodes
+                    }
+
+                viewCfg =
+                    { toMsg = wrap
+                    , tree = treeRenderer
+                    , node = nodeRenderer
+                    }
+            in
+            view config viewCfg state
+
+        Nothing ->
+            simpleStaticTreeView builder treeRenderer nodeRenderer state
+
+
+simpleStaticTreeView :
+    TreeViewBuilder msg
+    -> (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg)
+    -> (TreeNode -> { isExpanded : Bool, isSelected : Bool, level : Int } -> List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg)
+    -> State
+    -> Html.Html msg
+simpleStaticTreeView builder treeRenderer nodeRenderer (State state) =
+    let
+        treeAttrs =
+            [ Attr.attribute "role" "tree"
+            , Attr.id builder.id
+            ] ++ builder.htmlAttributes
+
+        setSize =
+            List.length builder.nodes
+
+        renderedNodes =
+            staticTreeNodeList builder nodeRenderer state builder.nodes 1 setSize
+    in
+    treeRenderer treeAttrs renderedNodes
+
+
+staticTreeNodeList :
+    TreeViewBuilder msg
+    -> (TreeNode -> { isExpanded : Bool, isSelected : Bool, level : Int } -> List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg)
+    -> StateRecord
+    -> List TreeNode
+    -> Int
+    -> Int
+    -> List (Html.Html msg)
+staticTreeNodeList builder nodeRenderer state nodes level setSize =
+    staticTreeNodeListHelp builder nodeRenderer state nodes level setSize 1
+
+
+staticTreeNodeListHelp :
+    TreeViewBuilder msg
+    -> (TreeNode -> { isExpanded : Bool, isSelected : Bool, level : Int } -> List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg)
+    -> StateRecord
+    -> List TreeNode
+    -> Int
+    -> Int
+    -> Int
+    -> List (Html.Html msg)
+staticTreeNodeListHelp builder nodeRenderer state nodes level setSize posIndex =
+    case nodes of
+        [] ->
+            []
+
+        node :: rest ->
+            let
+                rendered =
+                    staticTreeNode builder nodeRenderer state node level setSize posIndex
+
+                remaining =
+                    staticTreeNodeListHelp builder nodeRenderer state rest level setSize (posIndex + 1)
+            in
+            rendered :: remaining
+
+
+staticTreeNode :
+    TreeViewBuilder msg
+    -> (TreeNode -> { isExpanded : Bool, isSelected : Bool, level : Int } -> List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg)
+    -> StateRecord
+    -> TreeNode
+    -> Int
+    -> Int
+    -> Int
+    -> Html.Html msg
+staticTreeNode builder nodeRenderer state (TreeNode nodeRec) level setSize posIndex =
+    let
+        hasChildren =
+            not (List.isEmpty nodeRec.children)
+
+        isExpanded =
+            List.member nodeRec.id state.expanded
+
+        isSelected =
+            state.selected == Just nodeRec.id
+
+        childSetSize =
+            List.length nodeRec.children
+
+        childNodes =
+            if hasChildren && isExpanded then
+                [ Html.div [ Attr.attribute "role" "group" ]
+                    (staticTreeNodeList builder nodeRenderer state nodeRec.children (level + 1) childSetSize)
+                ]
+            else
+                []
+
+        nodeAttrs =
+            [ Attr.attribute "role" "treeitem"
+            , Attr.id (Id.treeItem builder.id nodeRec.id)
+            , Attr.attribute "aria-selected" (KeyHandler.boolStr isSelected)
+            , Attr.attribute "aria-level" (String.fromInt level)
+            , Attr.attribute "aria-setsize" (String.fromInt setSize)
+            , Attr.attribute "aria-posinset" (String.fromInt posIndex)
+            , Attr.attribute "aria-disabled" (KeyHandler.boolStr nodeRec.disabled)
+            , Attr.tabindex -1
+            , if hasChildren then
+                Attr.attribute "aria-expanded" (KeyHandler.boolStr isExpanded)
+              else
+                Attr.class ""
+            ]
+    in
+    nodeRenderer (TreeNode nodeRec)
+        { isExpanded = isExpanded, isSelected = isSelected, level = level }
+        nodeAttrs
+        childNodes
+
+
+{-| Add a tree node. -}
+simpleNode : TreeNode -> SimpleAttribute msg
+simpleNode node =
+    SimpleAttribute (\b -> { b | nodes = b.nodes ++ [ node ] })
+
+
+{-| Provide a message wrapper to enable interactive behaviour. -}
+simpleOnMsg : (Msg -> msg) -> SimpleAttribute msg
+simpleOnMsg wrap =
+    SimpleAttribute (\b -> { b | toMsg = Just wrap })
+
+
+{-| Override the tree container renderer. -}
+simpleRenderTree : (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderTree fn =
+    SimpleAttribute (\b -> { b | renderTree = Just fn })
+
+
+{-| Override the node renderer. -}
+simpleRenderNode : (TreeNode -> { isExpanded : Bool, isSelected : Bool, level : Int } -> List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderNode fn =
+    SimpleAttribute (\b -> { b | renderNode = Just fn })
+
+
+{-| Add extra HTML attributes to the root element. -}
+simpleHtmlAttributes : List (Html.Attribute msg) -> SimpleAttribute msg
+simpleHtmlAttributes a =
+    SimpleAttribute (\b -> { b | htmlAttributes = b.htmlAttributes ++ a })

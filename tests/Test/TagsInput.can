@@ -1,0 +1,181 @@
+module Test.TagsInput exposing (main)
+
+import Ui.TagsInput as TagsInput
+import Html
+import Test exposing (Test, describe, test)
+import Expect
+
+
+main : Test
+main =
+    describe "Ui.TagsInput"
+        [ initTests
+        , updateTests
+        , queryTests
+        , maxTagsTests
+        , viewTests
+        , simpleTests
+        ]
+
+
+sampleConfig : TagsInput.Config
+sampleConfig =
+    { id = "test-tags"
+    , placeholder = "Add tag..."
+    , maxTags = Nothing
+    , disabled = False
+    }
+
+
+initTests : Test
+initTests =
+    describe "init"
+        [ test "init with empty tags" <| \_ ->
+            Expect.equal (TagsInput.tags (TagsInput.init { tags = [] })) []
+        , test "init with existing tags" <| \_ ->
+            Expect.equal (TagsInput.tags (TagsInput.init { tags = [ "elm", "haskell" ] })) [ "elm", "haskell" ]
+        ]
+
+
+updateTests : Test
+updateTests =
+    describe "update"
+        [ test "SetInput changes input value" <| \_ ->
+            let
+                ( state, _ ) = TagsInput.update sampleConfig (TagsInput.SetInput "hello") (TagsInput.init { tags = [] })
+            in
+            Expect.equal (TagsInput.inputValue state) "hello"
+        , test "SetInput produces InputChanged" <| \_ ->
+            let
+                ( _, outMsg ) = TagsInput.update sampleConfig (TagsInput.SetInput "hello") (TagsInput.init { tags = [] })
+            in
+            Expect.equal outMsg (Just (TagsInput.InputChanged "hello"))
+        , test "AddTag adds current input as tag" <| \_ ->
+            let
+                ( s1, _ ) = TagsInput.update sampleConfig (TagsInput.SetInput "elm") (TagsInput.init { tags = [] })
+                ( state, _ ) = TagsInput.update sampleConfig TagsInput.AddTag s1
+            in
+            Expect.equal (TagsInput.tags state) [ "elm" ]
+        , test "AddTag clears input" <| \_ ->
+            let
+                ( s1, _ ) = TagsInput.update sampleConfig (TagsInput.SetInput "elm") (TagsInput.init { tags = [] })
+                ( state, _ ) = TagsInput.update sampleConfig TagsInput.AddTag s1
+            in
+            Expect.equal (TagsInput.inputValue state) ""
+        , test "AddTag produces TagAdded" <| \_ ->
+            let
+                ( s1, _ ) = TagsInput.update sampleConfig (TagsInput.SetInput "elm") (TagsInput.init { tags = [] })
+                ( _, outMsg ) = TagsInput.update sampleConfig TagsInput.AddTag s1
+            in
+            Expect.equal outMsg (Just (TagsInput.TagAdded "elm"))
+        , test "AddTag with empty input does nothing" <| \_ ->
+            let
+                ( _, outMsg ) = TagsInput.update sampleConfig TagsInput.AddTag (TagsInput.init { tags = [] })
+            in
+            Expect.equal outMsg Nothing
+        , test "RemoveTag removes specific tag" <| \_ ->
+            let
+                ( state, _ ) = TagsInput.update sampleConfig (TagsInput.RemoveTag 0) (TagsInput.init { tags = [ "elm", "haskell" ] })
+            in
+            Expect.equal (TagsInput.tags state) [ "haskell" ]
+        , test "RemoveTag produces TagRemoved" <| \_ ->
+            let
+                ( _, outMsg ) = TagsInput.update sampleConfig (TagsInput.RemoveTag 0) (TagsInput.init { tags = [ "elm", "haskell" ] })
+            in
+            Expect.equal outMsg (Just (TagsInput.TagRemoved "elm"))
+        , test "RemoveLast removes last tag" <| \_ ->
+            let
+                ( state, _ ) = TagsInput.update sampleConfig TagsInput.RemoveLast (TagsInput.init { tags = [ "elm", "haskell" ] })
+            in
+            Expect.equal (TagsInput.tags state) [ "elm" ]
+        , test "RemoveLast on empty does nothing" <| \_ ->
+            let
+                ( _, outMsg ) = TagsInput.update sampleConfig TagsInput.RemoveLast (TagsInput.init { tags = [] })
+            in
+            Expect.equal outMsg Nothing
+        ]
+
+
+queryTests : Test
+queryTests =
+    describe "queries"
+        [ test "tags returns current tags" <| \_ ->
+            Expect.equal (TagsInput.tags (TagsInput.init { tags = [ "a", "b" ] })) [ "a", "b" ]
+        , test "inputValue returns current input" <| \_ ->
+            let
+                ( state, _ ) = TagsInput.update sampleConfig (TagsInput.SetInput "test") (TagsInput.init { tags = [] })
+            in
+            Expect.equal (TagsInput.inputValue state) "test"
+        ]
+
+
+maxTagsTests : Test
+maxTagsTests =
+    describe "maxTags"
+        [ test "maxTags limits tag additions" <| \_ ->
+            let
+                config = { sampleConfig | maxTags = Just 2 }
+                initial = TagsInput.init { tags = [ "elm", "haskell" ] }
+                ( s1, _ ) = TagsInput.update config (TagsInput.SetInput "rust") initial
+                ( state, outMsg ) = TagsInput.update config TagsInput.AddTag s1
+            in
+            Expect.equal (List.length (TagsInput.tags state)) 2
+        ]
+
+
+viewTests : Test
+viewTests =
+    describe "view"
+        [ test "empty tags input renders" <| \_ ->
+            let
+                _ = TagsInput.view sampleConfig sampleViewCfg (TagsInput.init { tags = [] })
+            in
+            Expect.pass
+        , test "tags input with tags renders" <| \_ ->
+            let
+                _ = TagsInput.view sampleConfig sampleViewCfg (TagsInput.init { tags = [ "elm", "haskell" ] })
+            in
+            Expect.pass
+        ]
+
+
+sampleViewCfg : TagsInput.ViewConfig String
+sampleViewCfg =
+    { toMsg = \_ -> "msg"
+    , container = \attrs children -> Html.div attrs children
+    , tag = \tagText idx state attrs -> Html.span attrs [ Html.text tagText ]
+    , input = \attrs -> Html.input attrs []
+    , removeButton = \idx attrs -> Html.button attrs [ Html.text "x" ]
+    }
+
+
+simpleTests : Test
+simpleTests =
+    describe "simple"
+        [ test "simple renders static (no toMsg)" <| \_ ->
+            let
+                state = TagsInput.init { tags = [] }
+                _ = TagsInput.simple "test-tags" "Tags" [] state
+            in
+            Expect.pass
+        , test "simple renders with onMsg" <| \_ ->
+            let
+                state = TagsInput.init { tags = [ "elm" ] }
+                _ = TagsInput.simple "test-tags" "Tags"
+                        [ TagsInput.simpleOnMsg identity
+                        ]
+                        state
+            in
+            Expect.pass
+        , test "simple with attributes" <| \_ ->
+            let
+                state = TagsInput.init { tags = [] }
+                _ = TagsInput.simple "test-tags" "Tags"
+                        [ TagsInput.simplePlaceholder "Add tag..."
+                        , TagsInput.simpleMaxTags 5
+                        , TagsInput.simpleOnMsg identity
+                        ]
+                        state
+            in
+            Expect.pass
+        ]

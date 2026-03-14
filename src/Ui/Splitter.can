@@ -1,0 +1,546 @@
+module Ui.Splitter exposing
+    ( State, Msg(..), OutMsg(..)
+    , Orientation(..)
+    , Config, ViewConfig
+    , init, update, view
+    , position, setPosition, isCollapsed
+    , SimpleAttribute
+    , simple
+    , simpleOrientation, simpleMin, simpleMax
+    , simpleStep, simpleLargeStep, simpleDefaultPosition
+    , simpleOnMsg
+    , simpleRenderContainer, simpleRenderPrimaryPane
+    , simpleRenderSecondaryPane, simpleRenderHandle
+    , simpleHtmlAttributes
+    )
+
+{-| Accessible resizable split panes implementing the WAI-ARIA Window
+Splitter pattern.
+
+Provides a draggable divider between two panes with full keyboard
+navigation. Arrow keys move the divider by a configurable step,
+Page Up/Down by a large step, and Home/End collapse to the
+boundaries. Enter toggles between collapsed and restored states.
+
+The position is expressed as a percentage (0.0 to 100.0) and is
+automatically clamped to the configured `[min, max]` range.
+
+# State
+@docs State, Msg, OutMsg
+
+# Types
+@docs Orientation
+
+# Configuration
+@docs Config, ViewConfig
+
+# TEA
+@docs init, update, view
+
+# Queries
+@docs position, setPosition, isCollapsed
+-}
+
+import Html
+import Html.Attributes as Attr
+import Html.Events as Events
+import Json.Decode as Decode
+import Ui.Internal.Id as Id
+import Ui.Internal.Keys as Keys
+import Ui.Internal.KeyHandler as KeyHandler
+
+
+-- TYPES
+
+
+{-| Opaque component state. Store in your model. -}
+type State
+    = State StateRecord
+
+
+type alias StateRecord =
+    { position : Float
+    , collapsed : Bool
+    , orientation : Orientation
+    }
+
+
+{-| The axis along which the splitter divides content.
+
+  - `Horizontal` -- left/right split (divider moves horizontally)
+  - `Vertical` -- top/bottom split (divider moves vertically)
+-}
+type Orientation
+    = Horizontal
+    | Vertical
+
+
+{-| Internal messages. Delegate to `update`. -}
+type Msg
+    = SetPosition Float
+    | Increment
+    | Decrement
+    | IncrementLarge
+    | DecrementLarge
+    | CollapseToStart
+    | CollapseToEnd
+    | Restore
+
+
+{-| Meaningful events communicated to the parent when the splitter
+state changes. -}
+type OutMsg
+    = PositionChanged Float
+    | Collapsed
+    | Restored
+
+
+{-| Component configuration. -}
+type alias Config =
+    { id : String
+    , orientation : Orientation
+    , min : Float
+    , max : Float
+    , step : Float
+    , largeStep : Float
+    , defaultPosition : Float
+    }
+
+
+{-| Rendering configuration. The parent provides functions that produce
+the actual HTML, receiving ARIA attributes to spread onto elements. -}
+type alias ViewConfig msg =
+    { toMsg : Msg -> msg
+    , container :
+        List (Html.Attribute msg)
+        -> List (Html.Html msg)
+        -> Html.Html msg
+    , primaryPane :
+        List (Html.Attribute msg)
+        -> Html.Html msg
+    , secondaryPane :
+        List (Html.Attribute msg)
+        -> Html.Html msg
+    , handle :
+        List (Html.Attribute msg)
+        -> Html.Html msg
+    }
+
+
+-- INIT
+
+
+{-| Initialize splitter state from the given configuration. The
+position starts at `defaultPosition` and the splitter is not
+collapsed. -}
+init : Config -> State
+init config =
+    State
+        { position = config.defaultPosition
+        , collapsed = False
+        , orientation = config.orientation
+        }
+
+
+-- UPDATE
+
+
+{-| Process an internal message. Returns updated state and an optional
+OutMsg when the splitter position or collapse state changes. The
+position is clamped to the configured `[min, max]` range. -}
+update : Config -> Msg -> State -> ( State, Maybe OutMsg )
+update config msg (State state) =
+    case msg of
+        SetPosition v ->
+            applyPosition config state v
+
+        Increment ->
+            applyPosition config state (state.position + config.step)
+
+        Decrement ->
+            applyPosition config state (state.position - config.step)
+
+        IncrementLarge ->
+            applyPosition config state (state.position + config.largeStep)
+
+        DecrementLarge ->
+            applyPosition config state (state.position - config.largeStep)
+
+        CollapseToStart ->
+            ( State { state | position = config.min, collapsed = True }
+            , Just Collapsed
+            )
+
+        CollapseToEnd ->
+            ( State { state | position = config.max, collapsed = True }
+            , Just Collapsed
+            )
+
+        Restore ->
+            ( State { state | position = config.defaultPosition, collapsed = False }
+            , Just Restored
+            )
+
+
+{-| Clamp a position to the configured range and produce the
+appropriate state transition. -}
+applyPosition : Config -> StateRecord -> Float -> ( State, Maybe OutMsg )
+applyPosition config state rawValue =
+    let
+        clamped =
+            clampFloat config.min config.max rawValue
+    in
+    ( State { state | position = clamped, collapsed = False }
+    , Just (PositionChanged clamped)
+    )
+
+
+clampFloat : Float -> Float -> Float -> Float
+clampFloat lo hi val =
+    if val < lo then
+        lo
+    else if val > hi then
+        hi
+    else
+        val
+
+
+-- QUERIES
+
+
+{-| Get the current splitter position as a percentage (0.0 to 100.0). -}
+position : State -> Float
+position (State state) =
+    state.position
+
+
+{-| Programmatically set the splitter position. No clamping is applied
+here; clamping occurs in `update` when messages are processed. -}
+setPosition : Float -> State -> State
+setPosition v (State state) =
+    State { state | position = v }
+
+
+{-| Whether the splitter is currently collapsed. -}
+isCollapsed : State -> Bool
+isCollapsed (State state) =
+    state.collapsed
+
+
+-- VIEW
+
+
+{-| Render the splitter container, primary pane, handle, and secondary
+pane with correct ARIA attributes. The handle element receives
+`role="separator"`, value attributes, and keyboard event handlers
+following the WAI-ARIA Window Splitter pattern. -}
+view : Config -> ViewConfig msg -> State -> Html.Html msg
+view config viewCfg (State state) =
+    let
+        primaryId =
+            Id.build config.id "primary"
+
+        secondaryId =
+            Id.build config.id "secondary"
+
+        handleId =
+            Id.build config.id "handle"
+
+        positionInt =
+            round state.position
+
+        containerAttrs =
+            [ Attr.id config.id
+            , Attr.attribute "data-orientation" (orientationStr config.orientation)
+            ]
+
+        primaryAttrs =
+            [ Attr.id primaryId
+            , Attr.style "flex-basis" (String.fromFloat state.position ++ "%")
+            ]
+
+        handleAttrs =
+            [ Attr.id handleId
+            , Attr.attribute "role" "separator"
+            , Attr.attribute "aria-valuenow" (String.fromInt positionInt)
+            , Attr.attribute "aria-valuemin" (String.fromInt (round config.min))
+            , Attr.attribute "aria-valuemax" (String.fromInt (round config.max))
+            , Attr.attribute "aria-orientation" (orientationStr config.orientation)
+            , Attr.attribute "aria-controls" primaryId
+            , Attr.attribute "aria-label" "Resize"
+            , Attr.tabindex 0
+            , splitterKeyDown config viewCfg state
+            ]
+
+        secondaryAttrs =
+            [ Attr.id secondaryId
+            ]
+    in
+    viewCfg.container containerAttrs
+        [ viewCfg.primaryPane primaryAttrs
+        , viewCfg.handle handleAttrs
+        , viewCfg.secondaryPane secondaryAttrs
+        ]
+
+
+splitterKeyDown : Config -> ViewConfig msg -> StateRecord -> Html.Attribute msg
+splitterKeyDown config viewCfg state =
+    let
+        orientedBindings =
+            case config.orientation of
+                Horizontal ->
+                    [ ( Keys.arrowLeft, Decrement )
+                    , ( Keys.arrowRight, Increment )
+                    ]
+
+                Vertical ->
+                    [ ( Keys.arrowUp, Decrement )
+                    , ( Keys.arrowDown, Increment )
+                    ]
+
+        collapseToggle =
+            if state.collapsed then
+                [ ( Keys.enter, Restore ) ]
+            else
+                [ ( Keys.enter, CollapseToStart ) ]
+
+        allBindings =
+            orientedBindings
+                ++ [ ( Keys.pageUp, IncrementLarge )
+                   , ( Keys.pageDown, DecrementLarge )
+                   , ( Keys.home, CollapseToStart )
+                   , ( Keys.end, CollapseToEnd )
+                   ]
+                ++ collapseToggle
+    in
+    KeyHandler.preventDefaultOnKeyDown viewCfg.toMsg allBindings
+
+
+-- HELPERS
+
+
+orientationStr : Orientation -> String
+orientationStr orientation =
+    case orientation of
+        Horizontal ->
+            "horizontal"
+
+        Vertical ->
+            "vertical"
+
+
+-- BUILDER API
+
+
+{-| Opaque attribute for configuring the simple splitter builder. -}
+type SimpleAttribute msg
+    = SimpleAttribute (SplitterBuilder msg -> SplitterBuilder msg)
+
+
+{-| Builder record holding all configuration for `simple`. -}
+type alias SplitterBuilder msg =
+    { id : String
+    , orientation : Orientation
+    , min : Float
+    , max : Float
+    , step : Float
+    , largeStep : Float
+    , defaultPosition : Float
+    , toMsg : Maybe (Msg -> msg)
+    , renderContainer : Maybe (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg)
+    , renderPrimaryPane : Maybe (List (Html.Attribute msg) -> Html.Html msg)
+    , renderSecondaryPane : Maybe (List (Html.Attribute msg) -> Html.Html msg)
+    , renderHandle : Maybe (List (Html.Attribute msg) -> Html.Html msg)
+    , htmlAttributes : List (Html.Attribute msg)
+    }
+
+
+{-| Render a splitter with sensible defaults. When `simpleOnMsg` is
+provided the full interactive `view` is used; otherwise a static HTML
+representation is rendered. -}
+simple : String -> List (SimpleAttribute msg) -> State -> Html.Html msg
+simple id attrs state =
+    let
+        defaultBuilder =
+            { id = id
+            , orientation = Horizontal
+            , min = 0.0
+            , max = 100.0
+            , step = 1.0
+            , largeStep = 10.0
+            , defaultPosition = 50.0
+            , toMsg = Nothing
+            , renderContainer = Nothing
+            , renderPrimaryPane = Nothing
+            , renderSecondaryPane = Nothing
+            , renderHandle = Nothing
+            , htmlAttributes = []
+            }
+
+        builder =
+            List.foldl (\(SimpleAttribute fn) b -> fn b) defaultBuilder attrs
+
+        containerRenderer =
+            Maybe.withDefault (\a c -> Html.div a c) builder.renderContainer
+
+        primaryPaneRenderer =
+            Maybe.withDefault (\a -> Html.div a []) builder.renderPrimaryPane
+
+        secondaryPaneRenderer =
+            Maybe.withDefault (\a -> Html.div a []) builder.renderSecondaryPane
+
+        handleRenderer =
+            Maybe.withDefault (\a -> Html.div a []) builder.renderHandle
+    in
+    case builder.toMsg of
+        Just wrap ->
+            let
+                config =
+                    { id = builder.id
+                    , orientation = builder.orientation
+                    , min = builder.min
+                    , max = builder.max
+                    , step = builder.step
+                    , largeStep = builder.largeStep
+                    , defaultPosition = builder.defaultPosition
+                    }
+
+                viewCfg =
+                    { toMsg = wrap
+                    , container = containerRenderer
+                    , primaryPane = primaryPaneRenderer
+                    , secondaryPane = secondaryPaneRenderer
+                    , handle = handleRenderer
+                    }
+            in
+            view config viewCfg state
+
+        Nothing ->
+            simpleStaticSplitter builder containerRenderer primaryPaneRenderer secondaryPaneRenderer handleRenderer state
+
+
+simpleStaticSplitter :
+    SplitterBuilder msg
+    -> (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg)
+    -> (List (Html.Attribute msg) -> Html.Html msg)
+    -> (List (Html.Attribute msg) -> Html.Html msg)
+    -> (List (Html.Attribute msg) -> Html.Html msg)
+    -> State
+    -> Html.Html msg
+simpleStaticSplitter builder containerRenderer primaryPaneRenderer secondaryPaneRenderer handleRenderer (State state) =
+    let
+        primaryId =
+            Id.build builder.id "primary"
+
+        secondaryId =
+            Id.build builder.id "secondary"
+
+        handleId =
+            Id.build builder.id "handle"
+
+        positionInt =
+            round state.position
+
+        containerAttrs =
+            [ Attr.id builder.id
+            , Attr.attribute "data-orientation" (orientationStr builder.orientation)
+            ] ++ builder.htmlAttributes
+
+        primaryAttrs =
+            [ Attr.id primaryId
+            , Attr.style "flex-basis" (String.fromFloat state.position ++ "%")
+            ]
+
+        handleAttrs =
+            [ Attr.id handleId
+            , Attr.attribute "role" "separator"
+            , Attr.attribute "aria-valuenow" (String.fromInt positionInt)
+            , Attr.attribute "aria-valuemin" (String.fromInt (round builder.min))
+            , Attr.attribute "aria-valuemax" (String.fromInt (round builder.max))
+            , Attr.attribute "aria-orientation" (orientationStr builder.orientation)
+            , Attr.attribute "aria-controls" primaryId
+            , Attr.attribute "aria-label" "Resize"
+            , Attr.tabindex 0
+            ]
+
+        secondaryAttrs =
+            [ Attr.id secondaryId
+            ]
+    in
+    containerRenderer containerAttrs
+        [ primaryPaneRenderer primaryAttrs
+        , handleRenderer handleAttrs
+        , secondaryPaneRenderer secondaryAttrs
+        ]
+
+
+{-| Set the split orientation. -}
+simpleOrientation : Orientation -> SimpleAttribute msg
+simpleOrientation o =
+    SimpleAttribute (\b -> { b | orientation = o })
+
+
+{-| Set the minimum position boundary (percentage). -}
+simpleMin : Float -> SimpleAttribute msg
+simpleMin v =
+    SimpleAttribute (\b -> { b | min = v })
+
+
+{-| Set the maximum position boundary (percentage). -}
+simpleMax : Float -> SimpleAttribute msg
+simpleMax v =
+    SimpleAttribute (\b -> { b | max = v })
+
+
+{-| Set the keyboard step size for arrow keys. -}
+simpleStep : Float -> SimpleAttribute msg
+simpleStep v =
+    SimpleAttribute (\b -> { b | step = v })
+
+
+{-| Set the keyboard large step size for Page Up/Down. -}
+simpleLargeStep : Float -> SimpleAttribute msg
+simpleLargeStep v =
+    SimpleAttribute (\b -> { b | largeStep = v })
+
+
+{-| Set the default position used on init and restore. -}
+simpleDefaultPosition : Float -> SimpleAttribute msg
+simpleDefaultPosition v =
+    SimpleAttribute (\b -> { b | defaultPosition = v })
+
+
+{-| Provide a message wrapper to enable interactive behaviour. -}
+simpleOnMsg : (Msg -> msg) -> SimpleAttribute msg
+simpleOnMsg wrap =
+    SimpleAttribute (\b -> { b | toMsg = Just wrap })
+
+
+{-| Override the container renderer. -}
+simpleRenderContainer : (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderContainer fn =
+    SimpleAttribute (\b -> { b | renderContainer = Just fn })
+
+
+{-| Override the primary pane renderer. -}
+simpleRenderPrimaryPane : (List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderPrimaryPane fn =
+    SimpleAttribute (\b -> { b | renderPrimaryPane = Just fn })
+
+
+{-| Override the secondary pane renderer. -}
+simpleRenderSecondaryPane : (List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderSecondaryPane fn =
+    SimpleAttribute (\b -> { b | renderSecondaryPane = Just fn })
+
+
+{-| Override the handle renderer. -}
+simpleRenderHandle : (List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderHandle fn =
+    SimpleAttribute (\b -> { b | renderHandle = Just fn })
+
+
+{-| Add extra HTML attributes to the root element. -}
+simpleHtmlAttributes : List (Html.Attribute msg) -> SimpleAttribute msg
+simpleHtmlAttributes a =
+    SimpleAttribute (\b -> { b | htmlAttributes = b.htmlAttributes ++ a })

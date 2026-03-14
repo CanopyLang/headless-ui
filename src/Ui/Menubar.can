@@ -1,0 +1,595 @@
+module Ui.Menubar exposing
+    ( State, Msg(..), OutMsg(..)
+    , MenubarItem(..), Config, ViewConfig
+    , init, update, view
+    , activeMenuIndex, isMenuOpen
+    , SimpleAttribute
+    , simple
+    , simpleMenu, simpleMenuDisabled
+    , simpleOnMsg
+    , simpleRenderMenubar, simpleRenderMenuTrigger, simpleRenderMenu, simpleRenderMenuItem
+    , simpleHtmlAttributes
+    )
+
+{-| Accessible horizontal menu bar implementing the WAI-ARIA Menubar pattern.
+
+Renders a row of top-level menu triggers, each of which can open a
+dropdown submenu. Supports full keyboard navigation: Left/Right arrows
+move between menus, Up/Down arrows navigate within an open submenu,
+Escape closes the active menu.
+
+# State
+@docs State, Msg, OutMsg
+
+# Configuration
+@docs MenubarItem, Config, ViewConfig
+
+# TEA
+@docs init, update, view
+
+# Queries
+@docs activeMenuIndex, isMenuOpen
+-}
+
+import Html
+import Html.Attributes as Attr
+import Html.Events as Events
+import Json.Decode as Decode
+import Ui.Internal.Id as Id
+import Ui.Internal.Keys as Keys
+import Ui.Internal.KeyHandler as KeyHandler
+
+
+-- TYPES
+
+
+{-| Opaque component state. Store in your model. -}
+type State
+    = State StateRecord
+
+
+type alias StateRecord =
+    { activeMenuIndex : Int
+    , openMenuIndex : Maybe Int
+    , activeItemIndex : Int
+    , menuCount : Int
+    }
+
+
+{-| Internal messages. Delegate to `update`. -}
+type Msg
+    = FocusMenu Int
+    | OpenMenuAt Int
+    | CloseMenus
+    | ActivateSubItem String
+    | MoveMenuLeft
+    | MoveMenuRight
+    | MoveItemUp
+    | MoveItemDown
+    | MoveItemFirst
+    | MoveItemLast
+
+
+{-| Meaningful events communicated to the parent.
+
+- `ItemActivated id` – the user selected a submenu item.
+- `MenuChanged index` – a different top-level menu received focus.
+-}
+type OutMsg
+    = ItemActivated String
+    | MenuChanged Int
+
+
+{-| A top-level menu with its label and submenu items. -}
+type MenubarItem
+    = MenubarItem { id : String, label : String, items : List SubItem, disabled : Bool }
+
+
+{-| A submenu item within a top-level menu. -}
+type alias SubItem =
+    { id : String
+    , label : String
+    , disabled : Bool
+    }
+
+
+{-| Component configuration. -}
+type alias Config =
+    { id : String
+    , items : List MenubarItem
+    }
+
+
+{-| Rendering configuration.
+
+- `toMsg` – wraps internal messages into the parent message type.
+- `menubar` – renders the outer bar container.
+- `menuTrigger` – renders a top-level menu button.
+- `menu` – renders the dropdown container for a submenu.
+- `menuItem` – renders a single submenu item.
+-}
+type alias ViewConfig msg =
+    { toMsg : Msg -> msg
+    , menubar : List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg
+    , menuTrigger : MenubarItem -> { isOpen : Bool, isFocused : Bool } -> List (Html.Attribute msg) -> Html.Html msg
+    , menu : List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg
+    , menuItem : SubItem -> { isActive : Bool } -> List (Html.Attribute msg) -> Html.Html msg
+    }
+
+
+-- INIT
+
+
+{-| Initialize menubar state. No menu is open and the first trigger
+is focused. -}
+init : Config -> State
+init config =
+    State
+        { activeMenuIndex = 0
+        , openMenuIndex = Nothing
+        , activeItemIndex = 0
+        , menuCount = List.length config.items
+        }
+
+
+-- UPDATE
+
+
+{-| Process an internal message. Returns updated state and an optional
+OutMsg for meaningful events the parent should handle. -}
+update : Msg -> State -> ( State, Maybe OutMsg )
+update msg (State state) =
+    case msg of
+        FocusMenu idx ->
+            ( State { state | activeMenuIndex = idx }, Just (MenuChanged idx) )
+
+        OpenMenuAt idx ->
+            ( State { state | openMenuIndex = Just idx, activeMenuIndex = idx, activeItemIndex = 0 }
+            , Just (MenuChanged idx)
+            )
+
+        CloseMenus ->
+            ( State { state | openMenuIndex = Nothing, activeItemIndex = 0 }, Nothing )
+
+        ActivateSubItem itemId ->
+            ( State { state | openMenuIndex = Nothing, activeItemIndex = 0 }
+            , Just (ItemActivated itemId)
+            )
+
+        MoveMenuLeft ->
+            let
+                newIndex =
+                    if state.activeMenuIndex <= 0 then
+                        state.menuCount - 1
+                    else
+                        state.activeMenuIndex - 1
+
+                newOpen =
+                    case state.openMenuIndex of
+                        Just _ -> Just newIndex
+                        Nothing -> Nothing
+            in
+            ( State { state | activeMenuIndex = newIndex, openMenuIndex = newOpen, activeItemIndex = 0 }
+            , Just (MenuChanged newIndex)
+            )
+
+        MoveMenuRight ->
+            let
+                newIndex =
+                    if state.activeMenuIndex >= state.menuCount - 1 then
+                        0
+                    else
+                        state.activeMenuIndex + 1
+
+                newOpen =
+                    case state.openMenuIndex of
+                        Just _ -> Just newIndex
+                        Nothing -> Nothing
+            in
+            ( State { state | activeMenuIndex = newIndex, openMenuIndex = newOpen, activeItemIndex = 0 }
+            , Just (MenuChanged newIndex)
+            )
+
+        MoveItemUp ->
+            ( State { state | activeItemIndex = state.activeItemIndex - 1 }, Nothing )
+
+        MoveItemDown ->
+            ( State { state | activeItemIndex = state.activeItemIndex + 1 }, Nothing )
+
+        MoveItemFirst ->
+            ( State { state | activeItemIndex = 0 }, Nothing )
+
+        MoveItemLast ->
+            ( State { state | activeItemIndex = state.activeItemIndex }, Nothing )
+
+
+-- QUERIES
+
+
+{-| The index of the currently focused top-level menu. -}
+activeMenuIndex : State -> Int
+activeMenuIndex (State state) =
+    state.activeMenuIndex
+
+
+{-| Whether any submenu is currently open. -}
+isMenuOpen : State -> Bool
+isMenuOpen (State state) =
+    case state.openMenuIndex of
+        Just _ -> True
+        Nothing -> False
+
+
+-- VIEW
+
+
+{-| Render the menubar with correct ARIA roles and keyboard navigation. -}
+view : Config -> ViewConfig msg -> State -> Html.Html msg
+view config viewCfg (State state) =
+    let
+        barAttrs =
+            [ Attr.attribute "role" "menubar"
+            , Attr.attribute "aria-orientation" "horizontal"
+            , Attr.id config.id
+            ]
+
+        renderedMenus =
+            viewMenus config viewCfg state config.items 0
+    in
+    viewCfg.menubar barAttrs renderedMenus
+
+
+viewMenus : Config -> ViewConfig msg -> StateRecord -> List MenubarItem -> Int -> List (Html.Html msg)
+viewMenus config viewCfg state items idx =
+    case items of
+        [] ->
+            []
+
+        (MenubarItem menuRec) :: rest ->
+            let
+                menuIsOpen =
+                    state.openMenuIndex == Just idx
+
+                menuIsFocused =
+                    state.activeMenuIndex == idx
+
+                triggerId =
+                    Id.build config.id (menuRec.id ++ "-trigger")
+
+                menuId =
+                    Id.build config.id (menuRec.id ++ "-menu")
+
+                triggerAttrs =
+                    [ Attr.attribute "role" "menuitem"
+                    , Attr.attribute "aria-haspopup" "menu"
+                    , Attr.attribute "aria-expanded" (KeyHandler.boolStr menuIsOpen)
+                    , Attr.attribute "aria-controls" menuId
+                    , Attr.id triggerId
+                    , Attr.tabindex (if menuIsFocused then 0 else -1)
+                    , Events.onClick (viewCfg.toMsg (OpenMenuAt idx))
+                    , menubarTriggerKeyDown viewCfg idx
+                    ]
+
+                menuAttrs =
+                    [ Attr.attribute "role" "menu"
+                    , Attr.id menuId
+                    , Attr.attribute "aria-labelledby" triggerId
+                    , Attr.tabindex -1
+                    , if menuIsOpen then
+                        Attr.style "display" "block"
+                      else
+                        Attr.style "display" "none"
+                    , submenuKeyDown viewCfg
+                    ]
+
+                renderedSubItems =
+                    viewSubItems config viewCfg state menuRec.items menuIsOpen 0
+
+                triggerHtml =
+                    viewCfg.menuTrigger (MenubarItem menuRec) { isOpen = menuIsOpen, isFocused = menuIsFocused } triggerAttrs
+
+                menuHtml =
+                    viewCfg.menu menuAttrs renderedSubItems
+            in
+            Html.div []
+                [ triggerHtml
+                , menuHtml
+                ]
+                :: viewMenus config viewCfg state rest (idx + 1)
+
+
+viewSubItems : Config -> ViewConfig msg -> StateRecord -> List SubItem -> Bool -> Int -> List (Html.Html msg)
+viewSubItems config viewCfg state items menuIsOpen idx =
+    case items of
+        [] ->
+            []
+
+        subItem :: rest ->
+            let
+                subItemIsActive =
+                    menuIsOpen && idx == state.activeItemIndex
+
+                itemAttrs =
+                    [ Attr.attribute "role" "menuitem"
+                    , Attr.attribute "aria-disabled" (KeyHandler.boolStr subItem.disabled)
+                    , Attr.tabindex (if subItemIsActive then 0 else -1)
+                    , if subItem.disabled then
+                        Attr.class ""
+                      else
+                        Events.onClick (viewCfg.toMsg (ActivateSubItem subItem.id))
+                    , Events.onMouseEnter (viewCfg.toMsg (FocusMenu idx))
+                    ]
+
+                rendered =
+                    viewCfg.menuItem subItem { isActive = subItemIsActive } itemAttrs
+            in
+            rendered :: viewSubItems config viewCfg state rest menuIsOpen (idx + 1)
+
+
+menubarTriggerKeyDown : ViewConfig msg -> Int -> Html.Attribute msg
+menubarTriggerKeyDown viewCfg idx =
+    Events.preventDefaultOn "keydown"
+        (Decode.field "keyCode" Decode.int
+            |> Decode.andThen (matchTriggerKey viewCfg idx)
+        )
+
+
+matchTriggerKey : ViewConfig msg -> Int -> Int -> Decode.Decoder ( msg, Bool )
+matchTriggerKey viewCfg idx keyCode =
+    if keyCode == Keys.arrowLeft then
+        Decode.succeed ( viewCfg.toMsg MoveMenuLeft, True )
+    else if keyCode == Keys.arrowRight then
+        Decode.succeed ( viewCfg.toMsg MoveMenuRight, True )
+    else if keyCode == Keys.arrowDown then
+        Decode.succeed ( viewCfg.toMsg (OpenMenuAt idx), True )
+    else if keyCode == Keys.enter then
+        Decode.succeed ( viewCfg.toMsg (OpenMenuAt idx), True )
+    else if keyCode == Keys.space then
+        Decode.succeed ( viewCfg.toMsg (OpenMenuAt idx), True )
+    else if keyCode == Keys.escape then
+        Decode.succeed ( viewCfg.toMsg CloseMenus, True )
+    else
+        Decode.fail "Not a trigger key"
+
+
+submenuKeyDown : ViewConfig msg -> Html.Attribute msg
+submenuKeyDown viewCfg =
+    Events.preventDefaultOn "keydown"
+        (Decode.field "keyCode" Decode.int
+            |> Decode.andThen (matchSubmenuKey viewCfg)
+        )
+
+
+matchSubmenuKey : ViewConfig msg -> Int -> Decode.Decoder ( msg, Bool )
+matchSubmenuKey viewCfg keyCode =
+    if keyCode == Keys.arrowDown then
+        Decode.succeed ( viewCfg.toMsg MoveItemDown, True )
+    else if keyCode == Keys.arrowUp then
+        Decode.succeed ( viewCfg.toMsg MoveItemUp, True )
+    else if keyCode == Keys.arrowLeft then
+        Decode.succeed ( viewCfg.toMsg MoveMenuLeft, True )
+    else if keyCode == Keys.arrowRight then
+        Decode.succeed ( viewCfg.toMsg MoveMenuRight, True )
+    else if keyCode == Keys.home then
+        Decode.succeed ( viewCfg.toMsg MoveItemFirst, True )
+    else if keyCode == Keys.end then
+        Decode.succeed ( viewCfg.toMsg MoveItemLast, True )
+    else if keyCode == Keys.escape then
+        Decode.succeed ( viewCfg.toMsg CloseMenus, True )
+    else
+        Decode.fail "Not a submenu key"
+
+
+-- BUILDER API
+
+
+{-| Opaque attribute for configuring the simple menubar builder. -}
+type SimpleAttribute msg
+    = SimpleAttribute (MenubarBuilder msg -> MenubarBuilder msg)
+
+
+{-| Builder record holding all configuration for `simple`. -}
+type alias MenubarBuilder msg =
+    { id : String
+    , items : List MenubarItem
+    , toMsg : Maybe (Msg -> msg)
+    , renderMenubar : Maybe (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg)
+    , renderMenuTrigger : Maybe (MenubarItem -> { isOpen : Bool, isFocused : Bool } -> List (Html.Attribute msg) -> Html.Html msg)
+    , renderMenu : Maybe (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg)
+    , renderMenuItem : Maybe (SubItem -> { isActive : Bool } -> List (Html.Attribute msg) -> Html.Html msg)
+    , htmlAttributes : List (Html.Attribute msg)
+    }
+
+
+{-| Render a menubar with sensible defaults. When `simpleOnMsg` is
+provided the full interactive `view` is used; otherwise a static HTML
+representation is rendered. -}
+simple : String -> List (SimpleAttribute msg) -> State -> Html.Html msg
+simple id attrs state =
+    let
+        defaultBuilder =
+            { id = id
+            , items = []
+            , toMsg = Nothing
+            , renderMenubar = Nothing
+            , renderMenuTrigger = Nothing
+            , renderMenu = Nothing
+            , renderMenuItem = Nothing
+            , htmlAttributes = []
+            }
+
+        builder =
+            List.foldl (\(SimpleAttribute fn) b -> fn b) defaultBuilder attrs
+
+        menubarRenderer =
+            Maybe.withDefault (\a c -> Html.div a c) builder.renderMenubar
+
+        menuTriggerRenderer =
+            Maybe.withDefault
+                (\(MenubarItem rec) _ a -> Html.button a [ Html.text rec.label ])
+                builder.renderMenuTrigger
+
+        menuRenderer =
+            Maybe.withDefault (\a c -> Html.div a c) builder.renderMenu
+
+        menuItemRenderer =
+            Maybe.withDefault
+                (\sub _ a -> Html.div a [ Html.text sub.label ])
+                builder.renderMenuItem
+    in
+    case builder.toMsg of
+        Just wrap ->
+            let
+                config =
+                    { id = builder.id
+                    , items = builder.items
+                    }
+
+                viewCfg =
+                    { toMsg = wrap
+                    , menubar = menubarRenderer
+                    , menuTrigger = menuTriggerRenderer
+                    , menu = menuRenderer
+                    , menuItem = menuItemRenderer
+                    }
+            in
+            view config viewCfg state
+
+        Nothing ->
+            simpleStaticMenubar builder menubarRenderer menuTriggerRenderer menuRenderer menuItemRenderer state
+
+
+simpleStaticMenubar :
+    MenubarBuilder msg
+    -> (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg)
+    -> (MenubarItem -> { isOpen : Bool, isFocused : Bool } -> List (Html.Attribute msg) -> Html.Html msg)
+    -> (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg)
+    -> (SubItem -> { isActive : Bool } -> List (Html.Attribute msg) -> Html.Html msg)
+    -> State
+    -> Html.Html msg
+simpleStaticMenubar builder menubarRenderer menuTriggerRenderer menuRenderer menuItemRenderer (State state) =
+    let
+        barAttrs =
+            [ Attr.attribute "role" "menubar"
+            , Attr.attribute "aria-orientation" "horizontal"
+            , Attr.id builder.id
+            ] ++ builder.htmlAttributes
+
+        renderedMenus =
+            staticMenuItems builder menuTriggerRenderer menuRenderer menuItemRenderer state builder.items 0
+    in
+    menubarRenderer barAttrs renderedMenus
+
+
+staticMenuItems :
+    MenubarBuilder msg
+    -> (MenubarItem -> { isOpen : Bool, isFocused : Bool } -> List (Html.Attribute msg) -> Html.Html msg)
+    -> (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg)
+    -> (SubItem -> { isActive : Bool } -> List (Html.Attribute msg) -> Html.Html msg)
+    -> StateRecord
+    -> List MenubarItem
+    -> Int
+    -> List (Html.Html msg)
+staticMenuItems builder menuTriggerRenderer menuRenderer menuItemRenderer state items idx =
+    case items of
+        [] ->
+            []
+
+        (MenubarItem menuRec) :: rest ->
+            let
+                triggerId =
+                    Id.build builder.id (menuRec.id ++ "-trigger")
+
+                menuId =
+                    Id.build builder.id (menuRec.id ++ "-menu")
+
+                triggerAttrs =
+                    [ Attr.attribute "role" "menuitem"
+                    , Attr.attribute "aria-haspopup" "menu"
+                    , Attr.attribute "aria-expanded" "false"
+                    , Attr.attribute "aria-controls" menuId
+                    , Attr.id triggerId
+                    , Attr.tabindex (if idx == 0 then 0 else -1)
+                    ]
+
+                menuAttrs =
+                    [ Attr.attribute "role" "menu"
+                    , Attr.id menuId
+                    , Attr.attribute "aria-labelledby" triggerId
+                    , Attr.tabindex -1
+                    , Attr.style "display" "none"
+                    ]
+
+                renderedSubItems =
+                    List.map
+                        (\sub ->
+                            let
+                                itemAttrs =
+                                    [ Attr.attribute "role" "menuitem"
+                                    , Attr.attribute "aria-disabled" (KeyHandler.boolStr sub.disabled)
+                                    , Attr.tabindex -1
+                                    ]
+                            in
+                            menuItemRenderer sub { isActive = False } itemAttrs
+                        )
+                        menuRec.items
+
+                triggerHtml =
+                    menuTriggerRenderer (MenubarItem menuRec) { isOpen = False, isFocused = False } triggerAttrs
+
+                menuHtml =
+                    menuRenderer menuAttrs renderedSubItems
+            in
+            Html.div []
+                [ triggerHtml
+                , menuHtml
+                ]
+                :: staticMenuItems builder menuTriggerRenderer menuRenderer menuItemRenderer state rest (idx + 1)
+
+
+{-| Add a menu with submenu items. -}
+simpleMenu : String -> String -> List SubItem -> SimpleAttribute msg
+simpleMenu menuId label subItems =
+    SimpleAttribute (\b -> { b | items = b.items ++ [ MenubarItem { id = menuId, label = label, items = subItems, disabled = False } ] })
+
+
+{-| Add a disabled menu with submenu items. -}
+simpleMenuDisabled : String -> String -> List SubItem -> SimpleAttribute msg
+simpleMenuDisabled menuId label subItems =
+    SimpleAttribute (\b -> { b | items = b.items ++ [ MenubarItem { id = menuId, label = label, items = subItems, disabled = True } ] })
+
+
+{-| Provide a message wrapper to enable interactive behaviour. -}
+simpleOnMsg : (Msg -> msg) -> SimpleAttribute msg
+simpleOnMsg wrap =
+    SimpleAttribute (\b -> { b | toMsg = Just wrap })
+
+
+{-| Override the menubar container renderer. -}
+simpleRenderMenubar : (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderMenubar fn =
+    SimpleAttribute (\b -> { b | renderMenubar = Just fn })
+
+
+{-| Override the menu trigger renderer. -}
+simpleRenderMenuTrigger : (MenubarItem -> { isOpen : Bool, isFocused : Bool } -> List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderMenuTrigger fn =
+    SimpleAttribute (\b -> { b | renderMenuTrigger = Just fn })
+
+
+{-| Override the menu dropdown renderer. -}
+simpleRenderMenu : (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderMenu fn =
+    SimpleAttribute (\b -> { b | renderMenu = Just fn })
+
+
+{-| Override the menu item renderer. -}
+simpleRenderMenuItem : (SubItem -> { isActive : Bool } -> List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderMenuItem fn =
+    SimpleAttribute (\b -> { b | renderMenuItem = Just fn })
+
+
+{-| Add extra HTML attributes to the root element. -}
+simpleHtmlAttributes : List (Html.Attribute msg) -> SimpleAttribute msg
+simpleHtmlAttributes a =
+    SimpleAttribute (\b -> { b | htmlAttributes = b.htmlAttributes ++ a })

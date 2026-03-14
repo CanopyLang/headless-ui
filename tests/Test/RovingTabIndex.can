@@ -1,0 +1,54 @@
+module Test.RovingTabIndex exposing (main)
+
+import Ui.Internal.RovingTabIndex as RovingTabIndex
+import Test exposing (Test, describe, test)
+import Expect
+
+
+main : Test
+main =
+    describe "Ui.Internal.RovingTabIndex"
+        [ attrsTests
+        , keyBindingsTests
+        ]
+
+
+attrsTests : Test
+attrsTests =
+    describe "attrs"
+        [ test "with isFocused True produces list" <| \_ ->
+            Expect.equal
+                (List.length (RovingTabIndex.attrs { isFocused = True, id = "item-0" }))
+                2
+        , test "with isFocused False produces list" <| \_ ->
+            Expect.equal
+                (List.length (RovingTabIndex.attrs { isFocused = False, id = "item-1" }))
+                2
+        ]
+
+
+testMsgs : { onPrev : String, onNext : String, onFirst : String, onLast : String }
+testMsgs =
+    { onPrev = "prev"
+    , onNext = "next"
+    , onFirst = "first"
+    , onLast = "last"
+    }
+
+
+keyBindingsTests : Test
+keyBindingsTests =
+    describe "keyBindings"
+        [ test "Horizontal produces 4 bindings" <| \_ ->
+            Expect.equal
+                (List.length (RovingTabIndex.keyBindings RovingTabIndex.Horizontal testMsgs))
+                4
+        , test "Vertical produces 4 bindings" <| \_ ->
+            Expect.equal
+                (List.length (RovingTabIndex.keyBindings RovingTabIndex.Vertical testMsgs))
+                4
+        , test "Both produces 6 bindings" <| \_ ->
+            Expect.equal
+                (List.length (RovingTabIndex.keyBindings RovingTabIndex.Both testMsgs))
+                6
+        ]

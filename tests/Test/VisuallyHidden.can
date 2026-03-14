@@ -1,0 +1,59 @@
+module Test.VisuallyHidden exposing (main)
+
+import Ui.VisuallyHidden as VisuallyHidden
+import Html
+import Test exposing (Test, describe, test)
+import Expect
+
+
+main : Test
+main =
+    describe "Ui.VisuallyHidden"
+        [ viewTests
+        , simpleTests
+        ]
+
+
+viewTests : Test
+viewTests =
+    describe "view"
+        [ test "renders with text content" <| \_ ->
+            let
+                _ = VisuallyHidden.view [ Html.text "Opens in a new window" ]
+            in
+            Expect.pass
+        , test "renders with empty content" <| \_ ->
+            let
+                _ = VisuallyHidden.view []
+            in
+            Expect.pass
+        , test "renders with multiple children" <| \_ ->
+            let
+                _ = VisuallyHidden.view
+                        [ Html.text "First"
+                        , Html.span [] [ Html.text "Second" ]
+                        ]
+            in
+            Expect.pass
+        ]
+
+
+simpleTests : Test
+simpleTests =
+    describe "simple"
+        [ test "simple renders with text" <| \_ ->
+            let
+                _ = VisuallyHidden.simple "Opens in a new window"
+            in
+            Expect.pass
+        , test "simple renders with empty text" <| \_ ->
+            let
+                _ = VisuallyHidden.simple ""
+            in
+            Expect.pass
+        , test "simple renders with long text" <| \_ ->
+            let
+                _ = VisuallyHidden.simple "This button saves your current progress and closes the dialog"
+            in
+            Expect.pass
+        ]
