@@ -84,18 +84,18 @@ politenessStr p =
 
 {-| Opaque attribute type for the builder-style `simple` API. -}
 type SimpleAttribute msg
-    = SimpleAttribute (LiveRegionBuilder msg -> LiveRegionBuilder msg)
+    = SimpleAttribute (LiveRegionBuilder -> LiveRegionBuilder)
 
 
 {-| Builder record holding all configuration for a simple live region. -}
-type alias LiveRegionBuilder msg =
+type alias LiveRegionBuilder =
     { message : String
     , politeness : Politeness
     , atomic : Bool
     }
 
 
-defaultLiveRegionBuilder : String -> LiveRegionBuilder msg
+defaultLiveRegionBuilder : String -> LiveRegionBuilder
 defaultLiveRegionBuilder message =
     { message = message
     , politeness = Polite
@@ -123,7 +123,7 @@ simple message attrs =
         [ Html.text builder.message ]
 
 
-applySimpleAttr : SimpleAttribute msg -> LiveRegionBuilder msg -> LiveRegionBuilder msg
+applySimpleAttr : SimpleAttribute msg -> LiveRegionBuilder -> LiveRegionBuilder
 applySimpleAttr (SimpleAttribute f) builder =
     f builder
 

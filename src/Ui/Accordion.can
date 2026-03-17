@@ -226,25 +226,25 @@ view config viewCfg (State state) =
 
 
 viewSection : Config -> ViewConfig msg -> StateRecord -> Section -> Html.Html msg
-viewSection config viewCfg state section =
+viewSection config viewCfg state sec =
     let
         isExpanded =
-            List.member section.id state.expanded
+            List.member sec.id state.expanded
 
         headerView attrs =
-            viewHeader config viewCfg state section isExpanded attrs
+            viewHeader config viewCfg state sec isExpanded attrs
 
         panelView attrs =
-            viewPanelContent config viewCfg section isExpanded attrs
+            viewPanelContent config viewCfg sec isExpanded attrs
     in
-    viewCfg.section section { isExpanded = isExpanded }
+    viewCfg.section sec { isExpanded = isExpanded }
         { header = headerView
         , panel = panelView
         }
 
 
 viewHeader : Config -> ViewConfig msg -> StateRecord -> Section -> Bool -> List (Html.Attribute msg) -> Html.Html msg
-viewHeader config viewCfg state section isExpanded extraAttrs =
+viewHeader config viewCfg state sec isExpanded extraAttrs =
     let
         enabledSections =
             List.filter (\s -> not s.disabled) config.sections
@@ -253,31 +253,31 @@ viewHeader config viewCfg state section isExpanded extraAttrs =
             List.map .id enabledSections
 
         prevId =
-            ListNav.findPrev section.id enabledIds
+            ListNav.findPrev sec.id enabledIds
 
         nextId =
-            ListNav.findNext section.id enabledIds
+            ListNav.findNext sec.id enabledIds
 
         firstId =
-            Maybe.withDefault section.id (ListNav.firstElement enabledIds)
+            Maybe.withDefault sec.id (ListNav.firstElement enabledIds)
 
         lastId =
-            Maybe.withDefault section.id (ListNav.lastElement enabledIds)
+            Maybe.withDefault sec.id (ListNav.lastElement enabledIds)
 
         attrs =
-            [ Attr.id (Id.header config.id section.id)
+            [ Attr.id (Id.header config.id sec.id)
             , Attr.attribute "role" "button"
             , Attr.attribute "aria-expanded" (KeyHandler.boolStr isExpanded)
-            , Attr.attribute "aria-controls" (Id.panel config.id section.id)
-            , Attr.attribute "aria-disabled" (KeyHandler.boolStr section.disabled)
-            , Attr.tabindex (if section.id == state.focusedSection then 0 else -1)
-            , if section.disabled then
+            , Attr.attribute "aria-controls" (Id.panel config.id sec.id)
+            , Attr.attribute "aria-disabled" (KeyHandler.boolStr sec.disabled)
+            , Attr.tabindex (if sec.id == state.focusedSection then 0 else -1)
+            , if sec.disabled then
                 Attr.class ""
               else
-                Events.onClick (viewCfg.toMsg (ToggleSection section.id))
+                Events.onClick (viewCfg.toMsg (ToggleSection sec.id))
             , KeyHandler.preventDefaultOnKeyDown viewCfg.toMsg
-                [ ( Keys.enter, ToggleSection section.id )
-                , ( Keys.space, ToggleSection section.id )
+                [ ( Keys.enter, ToggleSection sec.id )
+                , ( Keys.space, ToggleSection sec.id )
                 , ( Keys.arrowDown, FocusSection nextId )
                 , ( Keys.arrowUp, FocusSection prevId )
                 , ( Keys.home, FocusSection firstId )
@@ -286,16 +286,16 @@ viewHeader config viewCfg state section isExpanded extraAttrs =
             ]
     in
     Html.button (attrs ++ extraAttrs)
-        [ viewCfg.headerContent section.id ]
+        [ viewCfg.headerContent sec.id ]
 
 
 viewPanelContent : Config -> ViewConfig msg -> Section -> Bool -> List (Html.Attribute msg) -> Html.Html msg
-viewPanelContent config viewCfg section isExpanded extraAttrs =
+viewPanelContent config viewCfg sec isExpanded extraAttrs =
     let
         attrs =
-            [ Attr.id (Id.panel config.id section.id)
+            [ Attr.id (Id.panel config.id sec.id)
             , Attr.attribute "role" "region"
-            , Attr.attribute "aria-labelledby" (Id.header config.id section.id)
+            , Attr.attribute "aria-labelledby" (Id.header config.id sec.id)
             , if isExpanded then
                 Attr.style "display" "block"
               else
@@ -303,7 +303,7 @@ viewPanelContent config viewCfg section isExpanded extraAttrs =
             ]
     in
     Html.div (attrs ++ extraAttrs)
-        [ viewCfg.panelContent section.id ]
+        [ viewCfg.panelContent sec.id ]
 
 
 -- BUILDER API

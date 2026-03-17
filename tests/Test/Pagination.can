@@ -17,6 +17,11 @@ main =
         ]
 
 
+testConfig : Pagination.Config
+testConfig =
+    { id = "test-pagination", totalPages = 10 }
+
+
 initTests : Test
 initTests =
     describe "init"
@@ -32,37 +37,37 @@ updateTests =
     describe "update"
         [ test "NextPage increments" <| \_ ->
             let
-                ( state, _ ) = Pagination.update Pagination.NextPage (Pagination.init { currentPage = 1, totalPages = 10 })
+                ( state, _ ) = Pagination.update testConfig Pagination.NextPage (Pagination.init { currentPage = 1, totalPages = 10 })
             in
             Expect.equal (Pagination.currentPage state) 2
         , test "NextPage produces PageChanged" <| \_ ->
             let
-                ( _, outMsg ) = Pagination.update Pagination.NextPage (Pagination.init { currentPage = 1, totalPages = 10 })
+                ( _, outMsg ) = Pagination.update testConfig Pagination.NextPage (Pagination.init { currentPage = 1, totalPages = 10 })
             in
             Expect.equal outMsg (Just (Pagination.PageChanged 2))
         , test "PrevPage decrements" <| \_ ->
             let
-                ( state, _ ) = Pagination.update Pagination.PrevPage (Pagination.init { currentPage = 3, totalPages = 10 })
+                ( state, _ ) = Pagination.update testConfig Pagination.PrevPage (Pagination.init { currentPage = 3, totalPages = 10 })
             in
             Expect.equal (Pagination.currentPage state) 2
         , test "GoToPage sets page" <| \_ ->
             let
-                ( state, _ ) = Pagination.update (Pagination.GoToPage 5) (Pagination.init { currentPage = 1, totalPages = 10 })
+                ( state, _ ) = Pagination.update testConfig (Pagination.GoToPage 5) (Pagination.init { currentPage = 1, totalPages = 10 })
             in
             Expect.equal (Pagination.currentPage state) 5
         , test "GoToPage produces PageChanged" <| \_ ->
             let
-                ( _, outMsg ) = Pagination.update (Pagination.GoToPage 5) (Pagination.init { currentPage = 1, totalPages = 10 })
+                ( _, outMsg ) = Pagination.update testConfig (Pagination.GoToPage 5) (Pagination.init { currentPage = 1, totalPages = 10 })
             in
             Expect.equal outMsg (Just (Pagination.PageChanged 5))
         , test "FirstPage goes to 1" <| \_ ->
             let
-                ( state, _ ) = Pagination.update Pagination.FirstPage (Pagination.init { currentPage = 5, totalPages = 10 })
+                ( state, _ ) = Pagination.update testConfig Pagination.FirstPage (Pagination.init { currentPage = 5, totalPages = 10 })
             in
             Expect.equal (Pagination.currentPage state) 1
         , test "LastPage goes to totalPages" <| \_ ->
             let
-                ( state, _ ) = Pagination.update Pagination.LastPage (Pagination.init { currentPage = 1, totalPages = 10 })
+                ( state, _ ) = Pagination.update testConfig Pagination.LastPage (Pagination.init { currentPage = 1, totalPages = 10 })
             in
             Expect.equal (Pagination.currentPage state) 10
         ]
@@ -73,27 +78,27 @@ boundaryTests =
     describe "boundary behavior"
         [ test "NextPage at last stays" <| \_ ->
             let
-                ( state, _ ) = Pagination.update Pagination.NextPage (Pagination.init { currentPage = 10, totalPages = 10 })
+                ( state, _ ) = Pagination.update testConfig Pagination.NextPage (Pagination.init { currentPage = 10, totalPages = 10 })
             in
             Expect.equal (Pagination.currentPage state) 10
         , test "NextPage at last produces Nothing" <| \_ ->
             let
-                ( _, outMsg ) = Pagination.update Pagination.NextPage (Pagination.init { currentPage = 10, totalPages = 10 })
+                ( _, outMsg ) = Pagination.update testConfig Pagination.NextPage (Pagination.init { currentPage = 10, totalPages = 10 })
             in
             Expect.equal outMsg Nothing
         , test "PrevPage at first stays" <| \_ ->
             let
-                ( state, _ ) = Pagination.update Pagination.PrevPage (Pagination.init { currentPage = 1, totalPages = 10 })
+                ( state, _ ) = Pagination.update testConfig Pagination.PrevPage (Pagination.init { currentPage = 1, totalPages = 10 })
             in
             Expect.equal (Pagination.currentPage state) 1
         , test "PrevPage at first produces Nothing" <| \_ ->
             let
-                ( _, outMsg ) = Pagination.update Pagination.PrevPage (Pagination.init { currentPage = 1, totalPages = 10 })
+                ( _, outMsg ) = Pagination.update testConfig Pagination.PrevPage (Pagination.init { currentPage = 1, totalPages = 10 })
             in
             Expect.equal outMsg Nothing
         , test "GoToPage clamps to valid range" <| \_ ->
             let
-                ( state, _ ) = Pagination.update (Pagination.GoToPage 99) (Pagination.init { currentPage = 1, totalPages = 10 })
+                ( state, _ ) = Pagination.update testConfig (Pagination.GoToPage 99) (Pagination.init { currentPage = 1, totalPages = 10 })
             in
             Expect.equal (Pagination.currentPage state) 10
         ]

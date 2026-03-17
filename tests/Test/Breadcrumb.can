@@ -14,7 +14,7 @@ main =
         ]
 
 
-sampleRenderItem : Breadcrumb.Item msg -> { isCurrent : Bool } -> List (Html.Attribute msg) -> Html.Html msg
+sampleRenderItem : Breadcrumb.Item -> { isCurrent : Bool } -> List (Html.Attribute msg) -> Html.Html msg
 sampleRenderItem item status attrs =
     case item.href of
         Just url ->
@@ -24,7 +24,7 @@ sampleRenderItem item status attrs =
             Html.span attrs [ Html.text item.label ]
 
 
-sampleViewCfg : { id : String, items : List (Breadcrumb.Item msg), renderItem : Breadcrumb.Item msg -> { isCurrent : Bool } -> List (Html.Attribute msg) -> Html.Html msg, separator : Html.Html msg }
+sampleViewCfg : { id : String, items : List Breadcrumb.Item, renderItem : Breadcrumb.Item -> { isCurrent : Bool } -> List (Html.Attribute msg) -> Html.Html msg, separator : Html.Html msg }
 sampleViewCfg =
     { id = "test-breadcrumb"
     , items =
