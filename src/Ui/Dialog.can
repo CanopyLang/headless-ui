@@ -1,7 +1,7 @@
 module Ui.Dialog exposing
     ( State, Msg(..), OutMsg(..)
     , Config, ViewConfig
-    , init, update, view
+    , init, update, updateWithCmds, view
     , open, close, isOpen
     , SimpleAttribute
     , simple
@@ -20,6 +20,13 @@ Provides correct `role="dialog"`, `aria-modal`, `aria-labelledby`,
 and `aria-describedby` attributes. Supports Escape to close and
 overlay click dismissal.
 
+Focus is automatically trapped within the dialog when it opens: Tab and
+Shift-Tab cycle through focusable children without leaving the dialog.
+When the dialog closes, focus returns to the trigger element. Use
+`updateWithCmds` to opt in to this behaviour (it requires wiring up the
+returned `Cmd`). The basic `update` function is unchanged for callers
+that do not need automatic focus management.
+
 # State
 @docs State, Msg, OutMsg
 
@@ -27,16 +34,19 @@ overlay click dismissal.
 @docs Config, ViewConfig
 
 # TEA
-@docs init, update, view
+@docs init, update, updateWithCmds, view
 
 # Controlled Mode
 @docs open, close, isOpen
 -}
 
+foreign import javascript "external/focus-trap.js" as FocusTrapFFI
+
 import Html
 import Html.Attributes as Attr
 import Html.Events as Events
 import Json.Decode as Decode
+import Task
 import Ui.Internal.Id as Id
 import Ui.Internal.Keys as Keys
 import Ui.Internal.KeyHandler as KeyHandler
@@ -64,12 +74,13 @@ type alias ConfigRecord =
     }
 
 
-{-| Opaque internal messages. Delegate to `update`. -}
+{-| Opaque internal messages. Delegate to `update` or `updateWithCmds`. -}
 type Msg
     = Open
     | Close
     | OverlayClicked
     | EscapePressed
+    | NoOp
 
 
 {-| Meaningful events communicated to the parent when the dialog closes. -}
@@ -120,27 +131,78 @@ init config =
 
 
 {-| Process an internal message. Returns updated state and an optional
-OutMsg when the dialog closes. -}
+OutMsg when the dialog closes.
+
+This function does not manage focus. For automatic focus trapping and
+focus return on close, use `updateWithCmds` instead.
+-}
 update : Msg -> State -> ( State, Maybe OutMsg )
-update msg (State state) =
+update msg state =
+    let
+        ( newState, outMsg, _ ) =
+            updateWithCmds msg state
+    in
+    ( newState, outMsg )
+
+
+{-| Like `update`, but also returns a `Cmd Msg` that manages focus.
+
+When the dialog opens, focus is moved to the first focusable element inside
+the dialog and Tab/Shift-Tab are trapped within it. When the dialog closes,
+focus returns to the trigger element.
+
+Wire the returned `Cmd` into your application:
+
+    update : Msg -> Model -> ( Model, Cmd Msg )
+    update msg model =
+        case msg of
+            DialogMsg dialogMsg ->
+                let
+                    ( newDialog, outMsg, dialogCmd ) =
+                        Ui.Dialog.updateWithCmds dialogMsg model.dialog
+                in
+                ( { model | dialog = newDialog }
+                , Cmd.map DialogMsg dialogCmd
+                )
+-}
+updateWithCmds : Msg -> State -> ( State, Maybe OutMsg, Cmd Msg )
+updateWithCmds msg (State state) =
+    let
+        contentId =
+            Id.content state.config.id
+
+        triggerId =
+            Id.trigger state.config.id
+
+        installCmd =
+            Task.perform (always NoOp) (FocusTrapFFI.install contentId)
+
+        releaseCmd =
+            Task.perform (always NoOp) (FocusTrapFFI.release contentId triggerId)
+    in
     case msg of
         Open ->
-            ( State { state | isOpen = True }, Nothing )
+            ( State { state | isOpen = True }, Nothing, installCmd )
 
         Close ->
-            ( State { state | isOpen = False }, Just Closed )
+            ( State { state | isOpen = False }, Just Closed, releaseCmd )
 
         OverlayClicked ->
             if state.config.closeOnOverlayClick then
-                ( State { state | isOpen = False }, Just Closed )
+                ( State { state | isOpen = False }, Just Closed, releaseCmd )
+
             else
-                ( State state, Nothing )
+                ( State state, Nothing, Cmd.none )
 
         EscapePressed ->
             if state.config.closeOnEscape then
-                ( State { state | isOpen = False }, Just Closed )
+                ( State { state | isOpen = False }, Just Closed, releaseCmd )
+
             else
-                ( State state, Nothing )
+                ( State state, Nothing, Cmd.none )
+
+        NoOp ->
+            ( State state, Nothing, Cmd.none )
 
 
 -- CONTROLLED MODE
@@ -206,6 +268,7 @@ viewOpenDialog viewCfg state =
             , Attr.attribute "aria-modal" (KeyHandler.boolStr state.config.modal)
             , Attr.attribute "aria-labelledby" (Id.title state.config.id)
             , Attr.id (Id.content state.config.id)
+            , Attr.tabindex -1
             , onEscapeKey viewCfg state
             ]
 
