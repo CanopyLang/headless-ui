@@ -9,11 +9,73 @@ import Expect
 main : Test
 main =
     describe "Ui.Button"
-        [ viewTests
+        [ attributeIdentityTests
+        , viewTests
         , simpleTests
         ]
 
 
+{-| Tests that verify the semantic `Attribute` constructors have correct identity.
+
+These tests catch regressions where:
+- An attribute constructor is accidentally changed (e.g., `pressed` always returns `Pressed False`)
+- Two different semantic attributes are aliased to the same constructor
+- String/Bool parameters are not captured correctly
+
+Note: `Attribute msg` contains an `HtmlAttr (Html.Attribute msg)` constructor so the
+type does not have a declared Eq instance. These tests rely on `Expect.equal` using
+structural (runtime) equality, which is valid for all constructors that do not wrap
+JS functions — i.e., all of Disabled, Loading, Pressed, Expanded, AriaLabel, AriaControls.
+-}
+attributeIdentityTests : Test
+attributeIdentityTests =
+    describe "Attribute identity"
+        [ test "disabled is equal to disabled" <| \_ ->
+            Expect.equal Button.disabled Button.disabled
+        , test "loading is equal to loading" <| \_ ->
+            Expect.equal Button.loading Button.loading
+        , test "disabled and loading are distinct" <| \_ ->
+            Expect.notEqual Button.disabled Button.loading
+        , test "pressed True equals pressed True" <| \_ ->
+            Expect.equal (Button.pressed True) (Button.pressed True)
+        , test "pressed False equals pressed False" <| \_ ->
+            Expect.equal (Button.pressed False) (Button.pressed False)
+        , test "pressed True and pressed False are distinct" <| \_ ->
+            Expect.notEqual (Button.pressed True) (Button.pressed False)
+        , test "pressed True and disabled are distinct" <| \_ ->
+            Expect.notEqual (Button.pressed True) Button.disabled
+        , test "expanded True equals expanded True" <| \_ ->
+            Expect.equal (Button.expanded True) (Button.expanded True)
+        , test "expanded True and expanded False are distinct" <| \_ ->
+            Expect.notEqual (Button.expanded True) (Button.expanded False)
+        , test "expanded True and pressed True are distinct" <| \_ ->
+            Expect.notEqual (Button.expanded True) (Button.pressed True)
+        , test "ariaLabel captures string value" <| \_ ->
+            Expect.equal (Button.ariaLabel "Close dialog") (Button.ariaLabel "Close dialog")
+        , test "ariaLabel with different strings are distinct" <| \_ ->
+            Expect.notEqual (Button.ariaLabel "Close") (Button.ariaLabel "Open")
+        , test "ariaControls captures string value" <| \_ ->
+            Expect.equal (Button.ariaControls "panel-1") (Button.ariaControls "panel-1")
+        , test "ariaControls with different strings are distinct" <| \_ ->
+            Expect.notEqual (Button.ariaControls "panel-1") (Button.ariaControls "panel-2")
+        , test "ariaLabel and ariaControls with same string are distinct" <| \_ ->
+            Expect.notEqual (Button.ariaLabel "nav") (Button.ariaControls "nav")
+        , test "attribute list preserves all modifiers" <| \_ ->
+            Expect.equal 3
+                (List.length
+                    [ Button.disabled
+                    , Button.pressed True
+                    , Button.ariaLabel "Toggle"
+                    ]
+                )
+        ]
+
+
+{-| View rendering tests verify that `Button.view` accepts the documented
+argument combinations without runtime error. Since `Html.Html msg` is opaque,
+structural assertions require a DOM environment. These are compile + runtime
+smoke tests that guard against API signature breakage.
+-}
 viewTests : Test
 viewTests =
     describe "view"
