@@ -1,0 +1,110 @@
+module Ui.Portal exposing
+    ( portal
+    , overlay
+    , floatingPanel
+    )
+
+
+{-| Helpers for rendering content that visually escapes its container.
+
+In a virtual-DOM application the entire view is rendered into a single root
+element, so true DOM portals (moving nodes to `document.body`) are not
+available without FFI. These helpers give you the visual equivalent: elements
+that use `position: fixed` to escape any ancestor overflow or stacking-context
+constraints.
+
+## When to use
+
+Use `portal` when you need:
+
+  - Tooltips, popovers, or dropdowns that must not be clipped by a parent with
+    `overflow: hidden`.
+  - Modals, drawers, or toasts that must stack above all other content.
+  - Any element where `z-index` is defeated by an ancestor's stacking context.
+
+## Limitations
+
+Because this is not a true DOM portal, the rendered content still exists in
+the Canopy virtual-DOM tree as a descendant of whatever node you place it in.
+If you need CSS isolation or event-bubbling isolation, use a separate Canopy
+application root.
+
+# Helpers
+@docs portal, overlay, floatingPanel
+
+-}
+
+
+import Html exposing (Html)
+import Html.Attributes as Attr
+
+
+{-| Wrap children in a `position: fixed` container that covers the full
+viewport. Use this as the foundation for overlays, modals, and drawers.
+
+The container has `pointer-events: none` by default so it does not block
+interaction with the page. Set `pointer-events: auto` on child elements that
+should be interactive (e.g., the modal panel itself).
+
+    Ui.Portal.portal []
+        [ myModalPanel ]
+-}
+portal : List (Html.Attribute msg) -> List (Html msg) -> Html msg
+portal attrs children =
+    Html.div
+        ([ Attr.style "position" "fixed"
+         , Attr.style "inset" "0"
+         , Attr.style "z-index" "9000"
+         , Attr.style "pointer-events" "none"
+         ]
+            ++ attrs
+        )
+        children
+
+
+{-| A full-viewport semi-transparent backdrop. Typically layered behind a
+modal dialog to dim the page. The backdrop captures clicks for dismissal.
+
+    Ui.Portal.overlay [ Events.onClick CloseModal ] []
+-}
+overlay : List (Html.Attribute msg) -> List (Html msg) -> Html msg
+overlay attrs children =
+    Html.div
+        ([ Attr.style "position" "fixed"
+         , Attr.style "inset" "0"
+         , Attr.style "z-index" "9001"
+         , Attr.style "background" "rgba(0, 0, 0, 0.5)"
+         , Attr.style "pointer-events" "auto"
+         ]
+            ++ attrs
+        )
+        children
+
+
+{-| A centered floating panel suitable for dialogs, command palettes, and
+similar overlay content. The panel is `position: fixed`, centered horizontally,
+and positioned `padding-top` from the top of the viewport.
+
+    Ui.Portal.floatingPanel
+        { paddingTop = "15vh", maxWidth = "560px" }
+        []
+        [ Html.text "Dialog content here" ]
+-}
+floatingPanel :
+    { paddingTop : String, maxWidth : String }
+    -> List (Html.Attribute msg)
+    -> List (Html msg)
+    -> Html msg
+floatingPanel opts attrs children =
+    Html.div
+        ([ Attr.style "position" "fixed"
+         , Attr.style "z-index" "9002"
+         , Attr.style "left" "50%"
+         , Attr.style "top" opts.paddingTop
+         , Attr.style "transform" "translateX(-50%)"
+         , Attr.style "width" ("min(" ++ opts.maxWidth ++ ", 90vw)")
+         , Attr.style "pointer-events" "auto"
+         ]
+            ++ attrs
+        )
+        children

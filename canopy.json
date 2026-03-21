@@ -51,6 +51,7 @@
             "Ui.Label",
             "Ui.Link",
             "Ui.LiveRegion",
+            "Ui.Portal",
             "Ui.Separator",
             "Ui.VisuallyHidden"
         ],

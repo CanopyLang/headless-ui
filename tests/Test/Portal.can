@@ -1,0 +1,109 @@
+module Test.Portal exposing (main)
+
+import Basics exposing (..)
+import Html
+import Html.Attributes as Attr
+import Ui.Portal as Portal
+import Test exposing (Test, describe, test)
+import Expect
+
+
+main : Test
+main =
+    describe "Ui.Portal"
+        [ portalTests
+        , overlayTests
+        , floatingPanelTests
+        ]
+
+
+portalTests : Test
+portalTests =
+    describe "portal"
+        [ test "renders without crashing" <|
+            \_ ->
+                let
+                    _ =
+                        Portal.portal [] [ Html.text "content" ]
+                in
+                Expect.pass
+        , test "renders with children" <|
+            \_ ->
+                let
+                    _ =
+                        Portal.portal []
+                            [ Html.div [] [ Html.text "child 1" ]
+                            , Html.div [] [ Html.text "child 2" ]
+                            ]
+                in
+                Expect.pass
+        , test "accepts custom attributes" <|
+            \_ ->
+                let
+                    _ =
+                        Portal.portal [ Attr.attribute "data-testid" "my-portal" ] []
+                in
+                Expect.pass
+        ]
+
+
+overlayTests : Test
+overlayTests =
+    describe "overlay"
+        [ test "renders without crashing" <|
+            \_ ->
+                let
+                    _ =
+                        Portal.overlay [] []
+                in
+                Expect.pass
+        , test "renders with children" <|
+            \_ ->
+                let
+                    _ =
+                        Portal.overlay [] [ Html.text "backdrop content" ]
+                in
+                Expect.pass
+        , test "accepts custom attributes" <|
+            \_ ->
+                let
+                    _ =
+                        Portal.overlay [ Attr.attribute "aria-hidden" "true" ] []
+                in
+                Expect.pass
+        ]
+
+
+floatingPanelTests : Test
+floatingPanelTests =
+    describe "floatingPanel"
+        [ test "renders without crashing" <|
+            \_ ->
+                let
+                    _ =
+                        Portal.floatingPanel { paddingTop = "15vh", maxWidth = "560px" } [] []
+                in
+                Expect.pass
+        , test "renders with content" <|
+            \_ ->
+                let
+                    _ =
+                        Portal.floatingPanel
+                            { paddingTop = "10vh", maxWidth = "600px" }
+                            []
+                            [ Html.h1 [] [ Html.text "Dialog Title" ]
+                            , Html.p [] [ Html.text "Dialog content." ]
+                            ]
+                in
+                Expect.pass
+        , test "accepts custom attributes" <|
+            \_ ->
+                let
+                    _ =
+                        Portal.floatingPanel
+                            { paddingTop = "20vh", maxWidth = "400px" }
+                            [ Attr.attribute "role" "dialog" ]
+                            []
+                in
+                Expect.pass
+        ]
