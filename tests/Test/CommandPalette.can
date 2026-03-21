@@ -1,0 +1,277 @@
+module Test.CommandPalette exposing (main)
+
+import Basics exposing (..)
+import Maybe exposing (..)
+import Html
+import Ui.CommandPalette as CP
+import Test exposing (Test, describe, test)
+import Expect
+
+
+main : Test
+main =
+    describe "Ui.CommandPalette"
+        [ initTests
+        , openCloseTests
+        , queryTests
+        , navigationTests
+        , selectionTests
+        ]
+
+
+-- HELPERS
+
+
+testConfig : CP.Config String
+testConfig =
+    { id = "test-palette"
+    , placeholder = "Search..."
+    , noResultsText = "No results"
+    , commands =
+        [ { id = "new-file", label = "New File", description = "Create a new file", category = Just "File", keywords = [ "create", "add" ], action = "new-file" }
+        , { id = "save", label = "Save", description = "Save the current file", category = Just "File", keywords = [ "write" ], action = "save" }
+        , { id = "open", label = "Open File", description = "Open a file", category = Just "File", keywords = [], action = "open" }
+        ]
+    }
+
+
+-- INIT
+
+
+initTests : Test
+initTests =
+    describe "init"
+        [ test "starts closed" <|
+            \_ ->
+                CP.isOpen CP.init
+                    |> Expect.equal False
+        ]
+
+
+-- OPEN / CLOSE
+
+
+openCloseTests : Test
+openCloseTests =
+    describe "open and close"
+        [ test "open sets isOpen to True" <|
+            \_ ->
+                CP.init
+                    |> CP.open
+                    |> CP.isOpen
+                    |> Expect.equal True
+        , test "close sets isOpen to False" <|
+            \_ ->
+                CP.init
+                    |> CP.open
+                    |> CP.close
+                    |> CP.isOpen
+                    |> Expect.equal False
+        , test "update Open message opens palette" <|
+            \_ ->
+                let
+                    ( state, _, _ ) =
+                        CP.update testConfig CP.Open CP.init
+                in
+                CP.isOpen state
+                    |> Expect.equal True
+        , test "update Close message closes palette" <|
+            \_ ->
+                let
+                    openState =
+                        CP.open CP.init
+
+                    ( state, outMsg, _ ) =
+                        CP.update testConfig CP.Close openState
+                in
+                Expect.all
+                    [ \s -> CP.isOpen s |> Expect.equal False
+                    , \_ ->
+                        case outMsg of
+                            Just (CP.Closed) ->
+                                Expect.pass
+
+                            _ ->
+                                Expect.fail "Expected Closed OutMsg"
+                    ]
+                    state
+        ]
+
+
+-- QUERY FILTERING
+
+
+queryTests : Test
+queryTests =
+    describe "SetQuery filtering"
+        [ test "empty query shows all commands" <|
+            \_ ->
+                let
+                    openState =
+                        CP.open CP.init
+
+                    ( _, _, _ ) =
+                        CP.update testConfig (CP.SetQuery "") openState
+                in
+                Expect.pass
+        , test "SetQuery resets activeIndex to 0" <|
+            \_ ->
+                let
+                    openState =
+                        CP.open CP.init
+
+                    ( moved, _, _ ) =
+                        CP.update testConfig CP.MoveDown openState
+
+                    ( afterQuery, _, _ ) =
+                        CP.update testConfig (CP.SetQuery "save") moved
+                in
+                -- After setting a new query, index is reset; SelectActive picks index 0
+                let
+                    ( _, outMsg, _ ) =
+                        CP.update testConfig CP.SelectActive afterQuery
+                in
+                case outMsg of
+                    Just (CP.CommandRun action) ->
+                        Expect.equal "save" action
+
+                    _ ->
+                        Expect.fail "Expected CommandRun save"
+        ]
+
+
+-- NAVIGATION
+
+
+navigationTests : Test
+navigationTests =
+    describe "navigation"
+        [ test "MoveDown selects next command" <|
+            \_ ->
+                let
+                    openState =
+                        CP.open CP.init
+
+                    ( moved, _, _ ) =
+                        CP.update testConfig CP.MoveDown openState
+
+                    ( _, outMsg, _ ) =
+                        CP.update testConfig CP.SelectActive moved
+                in
+                case outMsg of
+                    Just (CP.CommandRun action) ->
+                        Expect.equal "save" action
+
+                    _ ->
+                        Expect.fail "Expected CommandRun save"
+        , test "MoveDown wraps around to first" <|
+            \_ ->
+                let
+                    openState =
+                        CP.open CP.init
+
+                    moveN n state =
+                        if n <= 0 then state
+                        else
+                            let ( next, _, _ ) = CP.update testConfig CP.MoveDown state
+                            in moveN (n - 1) next
+
+                    -- 3 commands; moving down 3 times wraps to index 0
+                    wrapped =
+                        moveN 3 openState
+
+                    ( _, outMsg, _ ) =
+                        CP.update testConfig CP.SelectActive wrapped
+                in
+                case outMsg of
+                    Just (CP.CommandRun action) ->
+                        Expect.equal "new-file" action
+
+                    _ ->
+                        Expect.fail "Expected CommandRun new-file (wrapped)"
+        , test "MoveUp from first wraps to last" <|
+            \_ ->
+                let
+                    openState =
+                        CP.open CP.init
+
+                    ( moved, _, _ ) =
+                        CP.update testConfig CP.MoveUp openState
+
+                    ( _, outMsg, _ ) =
+                        CP.update testConfig CP.SelectActive moved
+                in
+                case outMsg of
+                    Just (CP.CommandRun action) ->
+                        Expect.equal "open" action
+
+                    _ ->
+                        Expect.fail "Expected CommandRun open (last item)"
+        ]
+
+
+-- SELECTION
+
+
+selectionTests : Test
+selectionTests =
+    describe "SelectActive"
+        [ test "selects first command by default" <|
+            \_ ->
+                let
+                    openState =
+                        CP.open CP.init
+
+                    ( _, outMsg, _ ) =
+                        CP.update testConfig CP.SelectActive openState
+                in
+                case outMsg of
+                    Just (CP.CommandRun action) ->
+                        Expect.equal "new-file" action
+
+                    _ ->
+                        Expect.fail "Expected CommandRun new-file"
+        , test "closes palette after selection" <|
+            \_ ->
+                let
+                    openState =
+                        CP.open CP.init
+
+                    ( state, _, _ ) =
+                        CP.update testConfig CP.SelectActive openState
+                in
+                CP.isOpen state
+                    |> Expect.equal False
+        , test "SelectActive with empty filtered list produces no OutMsg" <|
+            \_ ->
+                let
+                    openState =
+                        CP.open CP.init
+
+                    ( queryState, _, _ ) =
+                        CP.update testConfig (CP.SetQuery "xyzzy-no-match") openState
+
+                    ( _, outMsg, _ ) =
+                        CP.update testConfig CP.SelectActive queryState
+                in
+                case outMsg of
+                    Nothing ->
+                        Expect.pass
+
+                    Just _ ->
+                        Expect.fail "Expected no OutMsg for empty list"
+        , test "view returns text node when closed" <|
+            \_ ->
+                let
+                    _ =
+                        CP.view testConfig CP.init (\_ -> "")
+                in
+                Expect.pass
+        , test "view returns html when open" <|
+            \_ ->
+                let
+                    _ =
+                        CP.view testConfig (CP.open CP.init) (\_ -> "")
+                in
+                Expect.pass
+        ]

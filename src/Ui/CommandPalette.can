@@ -1,0 +1,478 @@
+module Ui.CommandPalette exposing
+    ( State, Msg(..), OutMsg(..)
+    , Command
+    , Config
+    , init, update, view
+    , open, close, isOpen
+    , onOpenKeyDown
+    )
+
+
+{-| Accessible command palette implementing a modal keyboard-driven search.
+
+A command palette (sometimes called quick-open or ⌘K menu) shows a filtered
+list of actions. The user types to filter commands, navigates with arrow keys,
+and presses Enter to run the selected action.
+
+Designed to be triggered by a global keyboard shortcut (⌘K / Ctrl+K) captured
+in your subscriptions using `onOpenKeyDown`.
+
+# Types
+@docs State, Msg, OutMsg, Command, Config
+
+# TEA
+@docs init, update, view
+
+# Controlled Mode
+@docs open, close, isOpen
+
+# Keyboard Shortcut
+@docs onOpenKeyDown
+
+-}
+
+
+import Html
+import Html.Attributes as Attr
+import Html.Events as Events
+import Json.Decode as Decode
+
+
+-- TYPES
+
+
+{-| Opaque component state. Embed in your model. -}
+type State
+    = State StateRecord
+
+
+type alias StateRecord =
+    { isOpen : Bool
+    , query : String
+    , activeIndex : Int
+    }
+
+
+{-| Internal messages. Delegate to `update`. -}
+type Msg
+    = Open
+    | Close
+    | SetQuery String
+    | MoveUp
+    | MoveDown
+    | SelectActive
+    | SetActive Int
+
+
+{-| Events produced by the command palette to notify the parent.
+
+  - `Closed` — the palette was dismissed without running a command
+  - `CommandRun msg` — a command was selected; apply the wrapped message
+-}
+type OutMsg msg
+    = Closed
+    | CommandRun msg
+
+
+{-| A single action in the command palette.
+
+  - `id` — unique key for each command (used for keyed rendering)
+  - `label` — short name shown in bold
+  - `description` — optional detail line
+  - `category` — optional group heading (commands with the same category are grouped)
+  - `keywords` — extra words to match when filtering (not shown to users)
+  - `action` — the message to emit when this command is selected
+-}
+type alias Command msg =
+    { id : String
+    , label : String
+    , description : String
+    , category : Maybe String
+    , keywords : List String
+    , action : msg
+    }
+
+
+{-| Configuration for rendering the command palette.
+
+  - `id` — base HTML id; child elements get `id ++ "-input"`, `id ++ "-list"` etc.
+  - `placeholder` — placeholder text for the search input
+  - `noResultsText` — message shown when the filtered list is empty
+  - `commands` — the full list of commands; filtering is applied automatically
+-}
+type alias Config msg =
+    { id : String
+    , placeholder : String
+    , noResultsText : String
+    , commands : List (Command msg)
+    }
+
+
+-- INIT
+
+
+{-| Initial state (closed, empty query). -}
+init : State
+init =
+    State
+        { isOpen = False
+        , query = ""
+        , activeIndex = 0
+        }
+
+
+-- UPDATE
+
+
+{-| Update the command palette state.
+
+Returns an updated State, an optional `OutMsg` when a command is run or the
+palette is dismissed, and an empty Cmd (retained for forward-compatibility).
+-}
+update : Config msg -> Msg -> State -> ( State, Maybe (OutMsg msg), Cmd (Msg) )
+update config msg (State s) =
+    case msg of
+        Open ->
+            ( State { s | isOpen = True, query = "", activeIndex = 0 }
+            , Nothing
+            , Cmd.none
+            )
+
+        Close ->
+            ( State { s | isOpen = False, query = "", activeIndex = 0 }
+            , Just Closed
+            , Cmd.none
+            )
+
+        SetQuery q ->
+            ( State { s | query = q, activeIndex = 0 }
+            , Nothing
+            , Cmd.none
+            )
+
+        MoveUp ->
+            let
+                total =
+                    List.length (filterCommands s.query config.commands)
+
+                next =
+                    if total == 0 then 0
+                    else modBy total (s.activeIndex - 1 + total)
+            in
+            ( State { s | activeIndex = next }
+            , Nothing
+            , Cmd.none
+            )
+
+        MoveDown ->
+            let
+                total =
+                    List.length (filterCommands s.query config.commands)
+
+                next =
+                    if total == 0 then 0
+                    else modBy total (s.activeIndex + 1)
+            in
+            ( State { s | activeIndex = next }
+            , Nothing
+            , Cmd.none
+            )
+
+        SelectActive ->
+            let
+                filtered =
+                    filterCommands s.query config.commands
+
+                maybeCmd =
+                    filtered
+                        |> List.drop s.activeIndex
+                        |> List.head
+            in
+            case maybeCmd of
+                Nothing ->
+                    ( State s, Nothing, Cmd.none )
+
+                Just cmd ->
+                    ( State { s | isOpen = False, query = "", activeIndex = 0 }
+                    , Just (CommandRun cmd.action)
+                    , Cmd.none
+                    )
+
+        SetActive idx ->
+            ( State { s | activeIndex = idx }
+            , Nothing
+            , Cmd.none
+            )
+
+
+-- QUERY
+
+
+{-| Open the command palette programmatically. -}
+open : State -> State
+open (State s) =
+    State { s | isOpen = True, query = "", activeIndex = 0 }
+
+
+{-| Close the command palette programmatically. -}
+close : State -> State
+close (State s) =
+    State { s | isOpen = False, query = "", activeIndex = 0 }
+
+
+{-| True when the command palette is currently visible. -}
+isOpen : State -> Bool
+isOpen (State s) =
+    s.isOpen
+
+
+-- VIEW
+
+
+{-| Render the command palette overlay.
+
+Only renders visible content when open. When closed the returned Html is
+an empty text node. Place this at the top level of your view so it renders
+above all other content.
+
+    -- In your view function:
+    Html.div []
+        [ Ui.CommandPalette.view config cmdPaletteState CmdPaletteMsg
+        , -- ... rest of your view
+        ]
+-}
+view : Config msg -> State -> (Msg -> msg) -> Html.Html msg
+view config (State s) toMsg =
+    if not s.isOpen then
+        Html.text ""
+
+    else
+        let
+            filtered =
+                filterCommands s.query config.commands
+
+            inputId =
+                config.id ++ "-input"
+
+            listId =
+                config.id ++ "-list"
+        in
+        Html.div
+            [ Attr.attribute "role" "presentation"
+            , Attr.style "position" "fixed"
+            , Attr.style "inset" "0"
+            , Attr.style "z-index" "9999"
+            , Attr.style "display" "flex"
+            , Attr.style "align-items" "flex-start"
+            , Attr.style "justify-content" "center"
+            , Attr.style "padding-top" "10vh"
+            ]
+            [ -- Backdrop
+              Html.div
+                [ Attr.style "position" "fixed"
+                , Attr.style "inset" "0"
+                , Attr.style "background" "rgba(0,0,0,0.5)"
+                , Events.onClick (toMsg Close)
+                , Attr.attribute "aria-hidden" "true"
+                ]
+                []
+            , -- Dialog
+              Html.div
+                [ Attr.id config.id
+                , Attr.attribute "role" "dialog"
+                , Attr.attribute "aria-modal" "true"
+                , Attr.attribute "aria-label" "Command palette"
+                , Attr.attribute "aria-labelledby" inputId
+                , Attr.style "position" "relative"
+                , Attr.style "width" "min(600px, 90vw)"
+                , Attr.style "max-height" "60vh"
+                , Attr.style "overflow" "hidden"
+                , Attr.style "display" "flex"
+                , Attr.style "flex-direction" "column"
+                , Attr.style "background" "white"
+                , Attr.style "border-radius" "8px"
+                , Attr.style "box-shadow" "0 20px 60px rgba(0,0,0,0.3)"
+                ]
+                [ -- Search input
+                  Html.input
+                    [ Attr.id inputId
+                    , Attr.type_ "search"
+                    , Attr.attribute "role" "combobox"
+                    , Attr.attribute "aria-expanded" "true"
+                    , Attr.attribute "aria-autocomplete" "list"
+                    , Attr.attribute "aria-controls" listId
+                    , Attr.attribute "aria-activedescendant"
+                        (activeDescendantId config.id s.activeIndex filtered)
+                    , Attr.placeholder config.placeholder
+                    , Attr.value s.query
+                    , Attr.autofocus True
+                    , Attr.style "width" "100%"
+                    , Attr.style "padding" "16px"
+                    , Attr.style "border" "none"
+                    , Attr.style "outline" "none"
+                    , Attr.style "font-size" "16px"
+                    , Attr.style "box-sizing" "border-box"
+                    , Events.onInput (\q -> toMsg (SetQuery q))
+                    , Events.on "keydown" (inputKeyDecoder toMsg)
+                    ]
+                    []
+                , -- Results list
+                  Html.div
+                    [ Attr.id listId
+                    , Attr.attribute "role" "listbox"
+                    , Attr.attribute "aria-label" "Commands"
+                    , Attr.style "overflow-y" "auto"
+                    , Attr.style "max-height" "calc(60vh - 56px)"
+                    , Attr.style "padding" "4px 0 8px"
+                    ]
+                    (viewResults config.id config.noResultsText s.activeIndex filtered toMsg)
+                ]
+            ]
+
+
+activeDescendantId : String -> Int -> List (Command msg) -> String
+activeDescendantId baseId activeIdx commands =
+    commands
+        |> List.drop activeIdx
+        |> List.head
+        |> Maybe.map (\cmd -> baseId ++ "-item-" ++ cmd.id)
+        |> Maybe.withDefault ""
+
+
+viewResults : String -> String -> Int -> List (Command msg) -> (Msg -> msg) -> List (Html.Html msg)
+viewResults baseId noResultsText activeIdx commands toMsg =
+    if List.isEmpty commands then
+        [ Html.div
+            [ Attr.style "padding" "24px 16px"
+            , Attr.style "text-align" "center"
+            , Attr.style "color" "#6b7280"
+            ]
+            [ Html.text noResultsText ]
+        ]
+
+    else
+        List.indexedMap (viewCommandItem baseId activeIdx toMsg) commands
+
+
+viewCommandItem : String -> Int -> (Msg -> msg) -> Int -> Command msg -> Html.Html msg
+viewCommandItem baseId activeIdx toMsg idx cmd =
+    let
+        isActive =
+            idx == activeIdx
+
+        itemId =
+            baseId ++ "-item-" ++ cmd.id
+    in
+    Html.div
+        [ Attr.id itemId
+        , Attr.attribute "role" "option"
+        , Attr.attribute "aria-selected" (if isActive then "true" else "false")
+        , Attr.style "padding" "10px 16px"
+        , Attr.style "cursor" "pointer"
+        , Attr.style "background" (if isActive then "#f3f4f6" else "transparent")
+        , Attr.style "display" "flex"
+        , Attr.style "flex-direction" "column"
+        , Attr.style "gap" "2px"
+        , Events.onMouseEnter (toMsg (SetActive idx))
+        , Events.onClick (toMsg SelectActive)
+        ]
+        [ Html.span
+            [ Attr.style "font-weight" "500"
+            , Attr.style "font-size" "14px"
+            ]
+            [ Html.text cmd.label ]
+        , if String.isEmpty cmd.description then
+            Html.text ""
+          else
+            Html.span
+                [ Attr.style "font-size" "12px"
+                , Attr.style "color" "#6b7280"
+                ]
+                [ Html.text cmd.description ]
+        ]
+
+
+inputKeyDecoder : (Msg -> msg) -> Decode.Decoder msg
+inputKeyDecoder toMsg =
+    Decode.field "key" Decode.string
+        |> Decode.andThen
+            (\key ->
+                case key of
+                    "ArrowDown" ->
+                        Decode.succeed (toMsg MoveDown)
+
+                    "ArrowUp" ->
+                        Decode.succeed (toMsg MoveUp)
+
+                    "Enter" ->
+                        Decode.succeed (toMsg SelectActive)
+
+                    "Escape" ->
+                        Decode.succeed (toMsg Close)
+
+                    _ ->
+                        Decode.fail "unhandled key"
+            )
+
+
+-- FILTERING
+
+
+filterCommands : String -> List (Command msg) -> List (Command msg)
+filterCommands query commands =
+    if String.isEmpty (String.trim query) then
+        commands
+
+    else
+        let
+            lower =
+                String.toLower (String.trim query)
+        in
+        List.filter (commandMatchesQuery lower) commands
+
+
+commandMatchesQuery : String -> Command msg -> Bool
+commandMatchesQuery lower cmd =
+    String.contains lower (String.toLower cmd.label)
+        || String.contains lower (String.toLower cmd.description)
+        || List.any (\kw -> String.contains lower (String.toLower kw)) cmd.keywords
+
+
+-- KEYBOARD SHORTCUT
+
+
+{-| A JSON decoder for keydown events that fires when Ctrl+K or ⌘K is pressed.
+
+Wire this into your application-level keyboard subscription:
+
+    import Browser.Events
+
+    subscriptions : Model -> Sub Msg
+    subscriptions _ =
+        Browser.Events.onKeyDown
+            (Ui.CommandPalette.onOpenKeyDown OpenCommandPalette)
+
+The provided message is emitted when the shortcut fires, so you can call
+`Ui.CommandPalette.open` on your state.
+-}
+onOpenKeyDown : msg -> Decode.Decoder msg
+onOpenKeyDown msg =
+    Decode.map3
+        (\key ctrl meta ->
+            if key == "k" && (ctrl || meta) then
+                Just msg
+            else
+                Nothing
+        )
+        (Decode.field "key" Decode.string)
+        (Decode.oneOf [ Decode.field "ctrlKey" Decode.bool, Decode.succeed False ])
+        (Decode.oneOf [ Decode.field "metaKey" Decode.bool, Decode.succeed False ])
+        |> Decode.andThen
+            (\maybeMsg ->
+                case maybeMsg of
+                    Just m ->
+                        Decode.succeed m
+
+                    Nothing ->
+                        Decode.fail "not shortcut"
+            )

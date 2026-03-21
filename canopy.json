@@ -16,6 +16,7 @@
             "Ui.Checkbox",
             "Ui.Collapsible",
             "Ui.Combobox",
+            "Ui.CommandPalette",
             "Ui.ContextMenu",
             "Ui.Dialog",
             "Ui.Disclosure",
