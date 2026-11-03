@@ -114,9 +114,19 @@ init cfg =
 
 {-| Process an internal message. Returns updated state and an optional
 OutMsg when the slider value changes. The value is clamped to the
-configured `[min, max]` range. -}
+configured `[min, max]` range. A disabled slider (`Config.disabled`)
+ignores every message. -}
 update : Config -> Msg -> State -> ( State, Maybe OutMsg )
 update config msg (State state) =
+    if config.disabled then
+        ( State state, Nothing )
+
+    else
+        updateEnabled config msg state
+
+
+updateEnabled : Config -> Msg -> StateRecord -> ( State, Maybe OutMsg )
+updateEnabled config msg state =
     case msg of
         Increment ->
             applyValue config (state.value + config.step)

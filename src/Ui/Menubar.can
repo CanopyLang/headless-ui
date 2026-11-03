@@ -1,6 +1,6 @@
 module Ui.Menubar exposing
     ( State, Msg(..), OutMsg(..)
-    , MenubarItem(..), Config, ViewConfig
+    , MenubarItem(..), SubItem, Config, ViewConfig
     , init, update, view
     , activeMenuIndex, isMenuOpen
     , SimpleAttribute
@@ -22,7 +22,7 @@ Escape closes the active menu.
 @docs State, Msg, OutMsg
 
 # Configuration
-@docs MenubarItem, Config, ViewConfig
+@docs MenubarItem, SubItem, Config, ViewConfig
 
 # TEA
 @docs init, update, view

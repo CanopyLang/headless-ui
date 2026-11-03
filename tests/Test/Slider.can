@@ -42,7 +42,11 @@ initTests =
 updateTests : Test
 updateTests =
     describe "update"
-        [ test "Increment adds step" <| \_ ->
+        [ test "disabled slider ignores messages" <| \_ ->
+            Slider.update { sampleConfig | disabled = True } Slider.SetToMax (Slider.init { value = 50 })
+                |> Tuple.mapFirst Slider.value
+                |> Expect.equal ( 50, Nothing )
+        , test "Increment adds step" <| \_ ->
             let
                 ( state, _ ) = Slider.update sampleConfig Slider.Increment (Slider.init { value = 50 })
             in

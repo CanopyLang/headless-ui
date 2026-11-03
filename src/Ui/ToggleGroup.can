@@ -2,7 +2,7 @@ module Ui.ToggleGroup exposing
     ( State, Msg(..), OutMsg(..)
     , Mode(..), Item, Orientation(..)
     , Config, ViewConfig
-    , init, update, view
+    , init, initWithPressed, update, view
     , pressedItems, focusedIndex
     , SimpleAttribute
     , simple
@@ -28,7 +28,7 @@ roving tabindex.
 @docs Mode, Item, Orientation, Config, ViewConfig
 
 # TEA
-@docs init, update, view
+@docs init, initWithPressed, update, view
 
 # Queries
 @docs pressedItems, focusedIndex
