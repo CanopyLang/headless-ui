@@ -10,6 +10,8 @@ module Ui.Dialog exposing
     , simpleShowCloseButton
     , simpleOnMsg
     , simpleRenderTrigger, simpleRenderContent
+    , simpleRenderPanel, simpleRenderOverlay, simpleRenderTitle
+    , simpleRenderDescription, simpleRenderCloseButton
     , simpleHtmlAttributes
     )
 
@@ -348,6 +350,7 @@ type alias DialogBuilder msg =
     , renderTrigger : Maybe (List (Html.Attribute msg) -> Html.Html msg)
     , renderOverlay : Maybe (List (Html.Attribute msg) -> Html.Html msg)
     , renderContent : Maybe (List (Html.Attribute msg) -> Html.Html msg)
+    , renderPanel : List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg
     , renderTitle : Maybe (List (Html.Attribute msg) -> Html.Html msg)
     , renderDescription : Maybe (List (Html.Attribute msg) -> Html.Html msg)
     , renderCloseButton : Maybe (List (Html.Attribute msg) -> Html.Html msg)
@@ -375,6 +378,7 @@ simple id attrs state =
             , renderTrigger = Nothing
             , renderOverlay = Nothing
             , renderContent = Nothing
+            , renderPanel = Html.div
             , renderTitle = Nothing
             , renderDescription = Nothing
             , renderCloseButton = Nothing
@@ -421,7 +425,7 @@ simple id attrs state =
                 contentRenderer =
                     Maybe.withDefault
                         (\a ->
-                            Html.div a
+                            builder.renderPanel a
                                 [ titleRenderer [ Attr.id (Id.title builder.id) ]
                                 , case descriptionFn of
                                     Just dFn ->
@@ -532,6 +536,44 @@ simpleRenderTrigger fn =
 simpleRenderContent : (List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute msg
 simpleRenderContent fn =
     SimpleAttribute (\b -> { b | renderContent = Just fn })
+
+
+{-| Override the dialog panel element. The renderer receives the
+`role="dialog"` / `aria-*` / Escape-key attributes (spread them on the
+panel) and the default children: title, description, content and the
+close button. Ignored when `simpleRenderContent` is set. -}
+simpleRenderPanel : (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderPanel fn =
+    SimpleAttribute (\b -> { b | renderPanel = fn })
+
+
+{-| Override the overlay (backdrop) renderer. The attributes carry the
+overlay click handler and `aria-hidden`. -}
+simpleRenderOverlay : (List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderOverlay fn =
+    SimpleAttribute (\b -> { b | renderOverlay = Just fn })
+
+
+{-| Override the title renderer. The attributes carry the id that the
+dialog's `aria-labelledby` points at. -}
+simpleRenderTitle : (List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderTitle fn =
+    SimpleAttribute (\b -> { b | renderTitle = Just fn })
+
+
+{-| Override the description renderer (used only when a description is
+set). The attributes carry the id that `aria-describedby` points at. -}
+simpleRenderDescription : (List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderDescription fn =
+    SimpleAttribute (\b -> { b | renderDescription = Just fn })
+
+
+{-| Override the close button renderer (used only with
+`simpleShowCloseButton`). The attributes carry the click handler and
+`aria-label`. -}
+simpleRenderCloseButton : (List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderCloseButton fn =
+    SimpleAttribute (\b -> { b | renderCloseButton = Just fn })
 
 
 {-| Add extra HTML attributes to the root element. -}
