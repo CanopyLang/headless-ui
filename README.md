@@ -12,7 +12,7 @@ Accessible headless UI components for Canopy applications. Provides behavior, st
 | `Ui.Select` | Single-select dropdown with typeahead, arrow key navigation |
 | `Ui.Popover` | Click-triggered floating content with placement options |
 | `Ui.Tooltip` | Hover/focus-triggered tooltip with ARIA describedby |
-| `Ui.Toast` | Notification queue with severity levels and auto-positioning |
+| `Ui.Toast` | Toast notifications: visible stack + overflow queue, auto-dismiss timers paused on hover/focus, enter/exit transition states, action buttons, polite and assertive live regions |
 | `Ui.Menu` | Dropdown action menu with menuitem roles and keyboard navigation |
 
 ## Architecture
@@ -80,7 +80,29 @@ All components implement WAI-ARIA authoring practices:
 - **Menu**: `role="menu/menuitem"`, `aria-haspopup`, `aria-expanded`
 - **Popover**: `role="dialog"`, `aria-haspopup="dialog"`, `aria-controls`
 - **Tooltip**: `role="tooltip"`, `aria-describedby`
-- **Toast**: `role="status"`, `aria-live="polite"`
+- **Toast**: container `role="region"`; Info/Success/Warning in a polite region (`role="status"`, `aria-live="polite"`), Error in an assertive region (`role="alert"`, `aria-live="assertive"`). Errors are not auto-dismissed unless given a duration (WCAG 2.2.1).
+
+## Toasts
+
+`Ui.Toast` needs its subscription to advance timers and transitions:
+
+```canopy
+init = { toasts = Ui.Toast.init Ui.Toast.defaults }
+
+subscriptions model = Ui.Toast.subscriptions ToastMsg model.toasts
+
+-- in update
+( toasts, _ ) =
+    Ui.Toast.add
+        { severity = Ui.Toast.Success, message = "Deleted", dismissible = True
+        , duration = Nothing, actionLabel = Just "Undo" }
+        model.toasts
+```
+
+`update` returns `Just (ActionTriggered id)` when the action is clicked and
+`Just (Dismissed id)` when the dismiss button is clicked. Each toast carries
+`data-severity` and `data-state` (`entering` / `active` / `exiting`) for CSS.
+`updateToast` replaces a message in place ("Saving..." to "Saved").
 
 ## Keyboard Navigation
 
@@ -101,6 +123,7 @@ All components implement WAI-ARIA authoring practices:
 - `canopy/json` 1.0.0
 - `canopy/virtual-dom` 1.0.0
 - `canopy/browser` 1.0.0
+- `canopy/time` 1.0.0 (toast timers)
 
 ## License
 

@@ -3,7 +3,7 @@
     "name": "canopy/headless-ui",
     "summary": "Accessible headless UI components with WAI-ARIA compliance",
     "license": "BSD-3-Clause",
-    "version": "1.0.0",
+    "version": "2.0.0",
     "exposed-modules": {
         "Components": [
             "Ui.Accordion",
@@ -70,7 +70,8 @@
         "canopy/html": "1.0.0 <= v < 2.0.0",
         "canopy/json": "1.0.0 <= v < 2.0.0",
         "canopy/virtual-dom": "1.0.0 <= v < 2.0.0",
-        "canopy/browser": "1.0.0 <= v < 2.0.0"
+        "canopy/browser": "1.0.0 <= v < 2.0.0",
+        "canopy/time": "1.0.0 <= v < 2.0.0"
     },
     "test-dependencies": {
         "canopy/test": "1.0.0 <= v < 3.0.0"

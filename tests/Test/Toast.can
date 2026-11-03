@@ -1,6 +1,8 @@
 module Test.Toast exposing (main)
 
+import Html
 import Ui.Toast as Toast
+import Time
 import Test exposing (Test, describe, test)
 import Expect
 
@@ -25,13 +27,28 @@ simpleTests =
     describe "simple"
         [ test "simple static" <| \_ ->
             let
-                state = Toast.init { position = Toast.TopRight, maxVisible = 3 }
+                state = Toast.init (Toast.defaults |> Toast.withPosition Toast.TopRight |> Toast.withMaxVisible 3)
                 _ = Toast.simple [] state
             in
             Expect.pass
+        , test "simple with custom renderers" <| \_ ->
+            let
+                ( state, _ ) = Toast.addSimple Toast.Error "boom" (Toast.init Toast.defaults)
+                _ = Toast.simple
+                        [ Toast.simpleOnMsg identity
+                        , Toast.simpleRenderRegion (\_ attrs children -> Html.ul attrs children)
+                        , Toast.simpleRenderToast (\entry parts -> Html.li parts.attributes [ Html.text entry.message, parts.action [], parts.dismiss [] [] ])
+                        ]
+                        state
+            in
+            Expect.pass
+        , test "string helpers" <| \_ ->
+            Expect.equal
+                [ Toast.positionToString Toast.BottomLeft, Toast.severityToString Toast.Warning, Toast.transitionToString Toast.Entering ]
+                [ "bottom-left", "warning", "entering" ]
         , test "simple interactive" <| \_ ->
             let
-                state = Toast.init { position = Toast.TopRight, maxVisible = 3 }
+                state = Toast.init (Toast.defaults |> Toast.withPosition Toast.TopRight |> Toast.withMaxVisible 3)
                 _ = Toast.simple
                         [ Toast.simpleOnMsg identity ]
                         state
@@ -44,9 +61,9 @@ initTests : Test
 initTests =
     describe "init"
         [ test "starts with no toasts" <| \_ ->
-            Expect.equal (Toast.toastCount (Toast.init { position = Toast.TopRight, maxVisible = 3 })) 0
+            Expect.equal (Toast.toastCount (Toast.init (Toast.defaults |> Toast.withPosition Toast.TopRight |> Toast.withMaxVisible 3))) 0
         , test "toasts list is empty initially" <| \_ ->
-            Expect.equal (Toast.toasts (Toast.init { position = Toast.TopRight, maxVisible = 3 })) []
+            Expect.equal (Toast.toasts (Toast.init (Toast.defaults |> Toast.withPosition Toast.TopRight |> Toast.withMaxVisible 3))) []
         ]
 
 
@@ -57,35 +74,35 @@ addTests =
             let
                 ( state, _ ) =
                     Toast.add
-                        { severity = Toast.Info, message = "Hello", dismissible = True }
-                        (Toast.init { position = Toast.TopRight, maxVisible = 3 })
+                        { severity = Toast.Info, message = "Hello", dismissible = True, duration = Nothing, actionLabel = Nothing }
+                        (Toast.init (Toast.defaults |> Toast.withPosition Toast.TopRight |> Toast.withMaxVisible 3))
             in
             Expect.equal (Toast.toastCount state) 1
         , test "adding two toasts gives count 2" <| \_ ->
             let
-                s0 = Toast.init { position = Toast.TopRight, maxVisible = 3 }
-                ( s1, _ ) = Toast.add { severity = Toast.Info, message = "First", dismissible = True } s0
-                ( s2, _ ) = Toast.add { severity = Toast.Success, message = "Second", dismissible = False } s1
+                s0 = Toast.init (Toast.defaults |> Toast.withPosition Toast.TopRight |> Toast.withMaxVisible 3)
+                ( s1, _ ) = Toast.add { severity = Toast.Info, message = "First", dismissible = True, duration = Nothing, actionLabel = Nothing } s0
+                ( s2, _ ) = Toast.add { severity = Toast.Success, message = "Second", dismissible = False, duration = Nothing, actionLabel = Nothing } s1
             in
             Expect.equal (Toast.toastCount s2) 2
         , test "toasts list respects maxVisible" <| \_ ->
             let
-                s0 = Toast.init { position = Toast.TopRight, maxVisible = 1 }
-                ( s1, _ ) = Toast.add { severity = Toast.Info, message = "First", dismissible = True } s0
-                ( s2, _ ) = Toast.add { severity = Toast.Warning, message = "Second", dismissible = True } s1
+                s0 = Toast.init (Toast.defaults |> Toast.withPosition Toast.TopRight |> Toast.withMaxVisible 1)
+                ( s1, _ ) = Toast.add { severity = Toast.Info, message = "First", dismissible = True, duration = Nothing, actionLabel = Nothing } s0
+                ( s2, _ ) = Toast.add { severity = Toast.Warning, message = "Second", dismissible = True, duration = Nothing, actionLabel = Nothing } s1
             in
             Expect.equal (List.length (Toast.toasts s2)) 1
         , test "toastCount includes all beyond maxVisible" <| \_ ->
             let
-                s0 = Toast.init { position = Toast.TopRight, maxVisible = 1 }
-                ( s1, _ ) = Toast.add { severity = Toast.Info, message = "First", dismissible = True } s0
-                ( s2, _ ) = Toast.add { severity = Toast.Warning, message = "Second", dismissible = True } s1
+                s0 = Toast.init (Toast.defaults |> Toast.withPosition Toast.TopRight |> Toast.withMaxVisible 1)
+                ( s1, _ ) = Toast.add { severity = Toast.Info, message = "First", dismissible = True, duration = Nothing, actionLabel = Nothing } s0
+                ( s2, _ ) = Toast.add { severity = Toast.Warning, message = "Second", dismissible = True, duration = Nothing, actionLabel = Nothing } s1
             in
             Expect.equal (Toast.toastCount s2) 2
         , test "severity is preserved" <| \_ ->
             let
-                s0 = Toast.init { position = Toast.TopRight, maxVisible = 3 }
-                ( s1, _ ) = Toast.add { severity = Toast.Error, message = "Error!", dismissible = True } s0
+                s0 = Toast.init (Toast.defaults |> Toast.withPosition Toast.TopRight |> Toast.withMaxVisible 3)
+                ( s1, _ ) = Toast.add { severity = Toast.Error, message = "Error!", dismissible = True, duration = Nothing, actionLabel = Nothing } s0
                 firstSev =
                     case Toast.toasts s1 of
                         ( _, sev ) :: _ -> severityToString sev
@@ -98,19 +115,34 @@ addTests =
 dismissTests : Test
 dismissTests =
     describe "dismiss"
-        [ test "dismiss removes a toast" <| \_ ->
+        [ test "dismiss starts the exit transition" <| \_ ->
             let
-                s0 = Toast.init { position = Toast.TopRight, maxVisible = 3 }
-                ( s1, tid ) = Toast.add { severity = Toast.Info, message = "Hello", dismissible = True } s0
+                s0 = Toast.init Toast.defaults
+                ( s1, tid ) = Toast.add { severity = Toast.Info, message = "Hello", dismissible = True, duration = Nothing, actionLabel = Nothing } s0
             in
-            Expect.equal (Toast.toastCount (Toast.dismiss tid s1)) 0
-        , test "dismiss only removes targeted toast" <| \_ ->
+            Expect.equal (List.map .transition (Toast.entries (Toast.dismiss tid s1))) [ Toast.Exiting ]
+        , test "dismissed toast is removed after the exit duration" <| \_ ->
             let
-                s0 = Toast.init { position = Toast.TopRight, maxVisible = 3 }
-                ( s1, id1 ) = Toast.add { severity = Toast.Info, message = "First", dismissible = True } s0
-                ( s2, _ ) = Toast.add { severity = Toast.Success, message = "Second", dismissible = True } s1
+                s0 = Toast.init (Toast.defaults |> Toast.withExitDuration 0)
+                ( s1, tid ) = Toast.add { severity = Toast.Info, message = "Hello", dismissible = True, duration = Nothing, actionLabel = Nothing } s0
+                ( s2, _ ) = Toast.update (Toast.Tick (Time.millisToPosix 0)) (Toast.dismiss tid s1)
             in
-            Expect.equal (Toast.toastCount (Toast.dismiss id1 s2)) 1
+            Expect.equal (Toast.toastCount s2) 0
+        , test "dismiss only affects targeted toast" <| \_ ->
+            let
+                s0 = Toast.init (Toast.defaults |> Toast.withExitDuration 0)
+                ( s1, id1 ) = Toast.add { severity = Toast.Info, message = "First", dismissible = True, duration = Nothing, actionLabel = Nothing } s0
+                ( s2, _ ) = Toast.add { severity = Toast.Success, message = "Second", dismissible = True, duration = Nothing, actionLabel = Nothing } s1
+                ( s3, _ ) = Toast.update (Toast.Tick (Time.millisToPosix 0)) (Toast.dismiss id1 s2)
+            in
+            Expect.equal (Toast.toastCount s3) 1
+        , test "dismissing a queued toast drops it" <| \_ ->
+            let
+                s0 = Toast.init (Toast.defaults |> Toast.withMaxVisible 1)
+                ( s1, _ ) = Toast.addSimple Toast.Info "First" s0
+                ( s2, id2 ) = Toast.addSimple Toast.Info "Second" s1
+            in
+            Expect.equal (Toast.queuedCount (Toast.dismiss id2 s2)) 0
         ]
 
 
@@ -119,31 +151,31 @@ clearTests =
     describe "clear"
         [ test "clear removes all toasts" <| \_ ->
             let
-                s0 = Toast.init { position = Toast.TopRight, maxVisible = 3 }
-                ( s1, _ ) = Toast.add { severity = Toast.Info, message = "First", dismissible = True } s0
-                ( s2, _ ) = Toast.add { severity = Toast.Warning, message = "Second", dismissible = True } s1
+                s0 = Toast.init (Toast.defaults |> Toast.withPosition Toast.TopRight |> Toast.withMaxVisible 3)
+                ( s1, _ ) = Toast.add { severity = Toast.Info, message = "First", dismissible = True, duration = Nothing, actionLabel = Nothing } s0
+                ( s2, _ ) = Toast.add { severity = Toast.Warning, message = "Second", dismissible = True, duration = Nothing, actionLabel = Nothing } s1
             in
             Expect.equal (Toast.toastCount (Toast.clear s2)) 0
         , test "clear on empty is no-op" <| \_ ->
-            Expect.equal (Toast.toastCount (Toast.clear (Toast.init { position = Toast.TopRight, maxVisible = 3 }))) 0
+            Expect.equal (Toast.toastCount (Toast.clear (Toast.init (Toast.defaults |> Toast.withPosition Toast.TopRight |> Toast.withMaxVisible 3)))) 0
         ]
 
 
 updateMsgTests : Test
 updateMsgTests =
     describe "update with Msg"
-        [ test "DismissToast removes toast via update" <| \_ ->
+        [ test "DismissClicked starts the exit transition" <| \_ ->
             let
-                s0 = Toast.init { position = Toast.TopRight, maxVisible = 3 }
-                ( s1, tid ) = Toast.add { severity = Toast.Info, message = "Hello", dismissible = True } s0
-                ( s2, _ ) = Toast.update (Toast.DismissToast tid) s1
+                s0 = Toast.init (Toast.defaults |> Toast.withMaxVisible 3)
+                ( s1, tid ) = Toast.add { severity = Toast.Info, message = "Hello", dismissible = True, duration = Nothing, actionLabel = Nothing } s0
+                ( s2, _ ) = Toast.update (Toast.DismissClicked tid) s1
             in
-            Expect.equal (Toast.toastCount s2) 0
-        , test "DismissToast produces Dismissed OutMsg" <| \_ ->
+            Expect.equal (List.map .transition (Toast.entries s2)) [ Toast.Exiting ]
+        , test "DismissClicked produces Dismissed OutMsg" <| \_ ->
             let
-                s0 = Toast.init { position = Toast.TopRight, maxVisible = 3 }
-                ( s1, tid ) = Toast.add { severity = Toast.Info, message = "Hello", dismissible = True } s0
-                ( _, outMsg ) = Toast.update (Toast.DismissToast tid) s1
+                s0 = Toast.init (Toast.defaults |> Toast.withMaxVisible 3)
+                ( s1, tid ) = Toast.add { severity = Toast.Info, message = "Hello", dismissible = True, duration = Nothing, actionLabel = Nothing } s0
+                ( _, outMsg ) = Toast.update (Toast.DismissClicked tid) s1
             in
             Expect.equal outMsg (Just (Toast.Dismissed tid))
         ]
@@ -153,22 +185,22 @@ queryTests : Test
 queryTests =
     describe "queries"
         [ test "toastCount on empty is 0" <| \_ ->
-            Expect.equal (Toast.toastCount (Toast.init { position = Toast.BottomCenter, maxVisible = 5 })) 0
+            Expect.equal (Toast.toastCount (Toast.init (Toast.defaults |> Toast.withPosition Toast.BottomCenter |> Toast.withMaxVisible 5))) 0
         , test "toasts on empty is []" <| \_ ->
-            Expect.equal (Toast.toasts (Toast.init { position = Toast.BottomCenter, maxVisible = 5 })) []
+            Expect.equal (Toast.toasts (Toast.init (Toast.defaults |> Toast.withPosition Toast.BottomCenter |> Toast.withMaxVisible 5))) []
         , test "all positions initialize correctly" <| \_ ->
             let
                 positions = [ Toast.TopLeft, Toast.TopCenter, Toast.TopRight, Toast.BottomLeft, Toast.BottomCenter, Toast.BottomRight ]
-                allEmpty = List.all (\p -> Toast.toastCount (Toast.init { position = p, maxVisible = 3 }) == 0) positions
+                allEmpty = List.all (\p -> Toast.toastCount (Toast.init (Toast.defaults |> Toast.withPosition p |> Toast.withMaxVisible 3)) == 0) positions
             in
             Expect.equal allEmpty True
         , test "all severities work" <| \_ ->
             let
-                s0 = Toast.init { position = Toast.TopRight, maxVisible = 10 }
-                ( s1, _ ) = Toast.add { severity = Toast.Info, message = "i", dismissible = True } s0
-                ( s2, _ ) = Toast.add { severity = Toast.Success, message = "s", dismissible = True } s1
-                ( s3, _ ) = Toast.add { severity = Toast.Warning, message = "w", dismissible = True } s2
-                ( s4, _ ) = Toast.add { severity = Toast.Error, message = "e", dismissible = True } s3
+                s0 = Toast.init (Toast.defaults |> Toast.withPosition Toast.TopRight |> Toast.withMaxVisible 10)
+                ( s1, _ ) = Toast.add { severity = Toast.Info, message = "i", dismissible = True, duration = Nothing, actionLabel = Nothing } s0
+                ( s2, _ ) = Toast.add { severity = Toast.Success, message = "s", dismissible = True, duration = Nothing, actionLabel = Nothing } s1
+                ( s3, _ ) = Toast.add { severity = Toast.Warning, message = "w", dismissible = True, duration = Nothing, actionLabel = Nothing } s2
+                ( s4, _ ) = Toast.add { severity = Toast.Error, message = "e", dismissible = True, duration = Nothing, actionLabel = Nothing } s3
             in
             Expect.equal (Toast.toastCount s4) 4
         ]
@@ -188,45 +220,45 @@ viewTests =
     describe "view"
         [ test "empty toast container renders" <| \_ ->
             let
-                _ = Toast.view identity (Toast.init { position = Toast.TopRight, maxVisible = 3 })
+                _ = Toast.view identity (Toast.init (Toast.defaults |> Toast.withPosition Toast.TopRight |> Toast.withMaxVisible 3))
             in
             Expect.pass
         , test "toast with items renders" <| \_ ->
             let
-                s0 = Toast.init { position = Toast.TopRight, maxVisible = 3 }
-                ( s1, _ ) = Toast.add { severity = Toast.Info, message = "hi", dismissible = True } s0
+                s0 = Toast.init (Toast.defaults |> Toast.withPosition Toast.TopRight |> Toast.withMaxVisible 3)
+                ( s1, _ ) = Toast.add { severity = Toast.Info, message = "hi", dismissible = True, duration = Nothing, actionLabel = Nothing } s0
                 _ = Toast.view identity s1
             in
             Expect.pass
         , test "non-dismissible toast renders" <| \_ ->
             let
-                s0 = Toast.init { position = Toast.TopRight, maxVisible = 3 }
-                ( s1, _ ) = Toast.add { severity = Toast.Warning, message = "warn", dismissible = False } s0
+                s0 = Toast.init (Toast.defaults |> Toast.withPosition Toast.TopRight |> Toast.withMaxVisible 3)
+                ( s1, _ ) = Toast.add { severity = Toast.Warning, message = "warn", dismissible = False, duration = Nothing, actionLabel = Nothing } s0
                 _ = Toast.view identity s1
             in
             Expect.pass
         , test "multiple toasts render" <| \_ ->
             let
-                s0 = Toast.init { position = Toast.BottomLeft, maxVisible = 5 }
-                ( s1, _ ) = Toast.add { severity = Toast.Info, message = "1", dismissible = True } s0
-                ( s2, _ ) = Toast.add { severity = Toast.Success, message = "2", dismissible = True } s1
-                ( s3, _ ) = Toast.add { severity = Toast.Error, message = "3", dismissible = False } s2
+                s0 = Toast.init (Toast.defaults |> Toast.withPosition Toast.BottomLeft |> Toast.withMaxVisible 5)
+                ( s1, _ ) = Toast.add { severity = Toast.Info, message = "1", dismissible = True, duration = Nothing, actionLabel = Nothing } s0
+                ( s2, _ ) = Toast.add { severity = Toast.Success, message = "2", dismissible = True, duration = Nothing, actionLabel = Nothing } s1
+                ( s3, _ ) = Toast.add { severity = Toast.Error, message = "3", dismissible = False, duration = Nothing, actionLabel = Nothing } s2
                 _ = Toast.view identity s3
             in
             Expect.pass
         , test "all positions render" <| \_ ->
             let
                 positions = [ Toast.TopLeft, Toast.TopCenter, Toast.TopRight, Toast.BottomLeft, Toast.BottomCenter, Toast.BottomRight ]
-                rendered = List.map (\p -> Toast.view identity (Toast.init { position = p, maxVisible = 3 })) positions
+                rendered = List.map (\p -> Toast.view identity (Toast.init (Toast.defaults |> Toast.withPosition p |> Toast.withMaxVisible 3))) positions
             in
             Expect.equal (List.length rendered) 6
         , test "all severities render in view" <| \_ ->
             let
-                s0 = Toast.init { position = Toast.TopRight, maxVisible = 10 }
-                ( s1, _ ) = Toast.add { severity = Toast.Info, message = "i", dismissible = True } s0
-                ( s2, _ ) = Toast.add { severity = Toast.Success, message = "s", dismissible = True } s1
-                ( s3, _ ) = Toast.add { severity = Toast.Warning, message = "w", dismissible = True } s2
-                ( s4, _ ) = Toast.add { severity = Toast.Error, message = "e", dismissible = True } s3
+                s0 = Toast.init (Toast.defaults |> Toast.withPosition Toast.TopRight |> Toast.withMaxVisible 10)
+                ( s1, _ ) = Toast.add { severity = Toast.Info, message = "i", dismissible = True, duration = Nothing, actionLabel = Nothing } s0
+                ( s2, _ ) = Toast.add { severity = Toast.Success, message = "s", dismissible = True, duration = Nothing, actionLabel = Nothing } s1
+                ( s3, _ ) = Toast.add { severity = Toast.Warning, message = "w", dismissible = True, duration = Nothing, actionLabel = Nothing } s2
+                ( s4, _ ) = Toast.add { severity = Toast.Error, message = "e", dismissible = True, duration = Nothing, actionLabel = Nothing } s3
                 _ = Toast.view identity s4
             in
             Expect.pass
@@ -238,45 +270,45 @@ viewPositionTests =
     describe "view with all positions"
         [ test "TopLeft renders" <| \_ ->
             let
-                s0 = Toast.init { position = Toast.TopLeft, maxVisible = 3 }
-                ( s1, _ ) = Toast.add { severity = Toast.Info, message = "test", dismissible = True } s0
+                s0 = Toast.init (Toast.defaults |> Toast.withPosition Toast.TopLeft |> Toast.withMaxVisible 3)
+                ( s1, _ ) = Toast.add { severity = Toast.Info, message = "test", dismissible = True, duration = Nothing, actionLabel = Nothing } s0
                 _ = Toast.view identity s1
             in
             Expect.pass
         , test "TopCenter renders" <| \_ ->
             let
-                s0 = Toast.init { position = Toast.TopCenter, maxVisible = 3 }
-                ( s1, _ ) = Toast.add { severity = Toast.Success, message = "test", dismissible = False } s0
+                s0 = Toast.init (Toast.defaults |> Toast.withPosition Toast.TopCenter |> Toast.withMaxVisible 3)
+                ( s1, _ ) = Toast.add { severity = Toast.Success, message = "test", dismissible = False, duration = Nothing, actionLabel = Nothing } s0
                 _ = Toast.view identity s1
             in
             Expect.pass
         , test "BottomLeft renders" <| \_ ->
             let
-                s0 = Toast.init { position = Toast.BottomLeft, maxVisible = 3 }
-                ( s1, _ ) = Toast.add { severity = Toast.Warning, message = "test", dismissible = True } s0
+                s0 = Toast.init (Toast.defaults |> Toast.withPosition Toast.BottomLeft |> Toast.withMaxVisible 3)
+                ( s1, _ ) = Toast.add { severity = Toast.Warning, message = "test", dismissible = True, duration = Nothing, actionLabel = Nothing } s0
                 _ = Toast.view identity s1
             in
             Expect.pass
         , test "BottomCenter renders" <| \_ ->
             let
-                s0 = Toast.init { position = Toast.BottomCenter, maxVisible = 3 }
-                ( s1, _ ) = Toast.add { severity = Toast.Error, message = "test", dismissible = True } s0
+                s0 = Toast.init (Toast.defaults |> Toast.withPosition Toast.BottomCenter |> Toast.withMaxVisible 3)
+                ( s1, _ ) = Toast.add { severity = Toast.Error, message = "test", dismissible = True, duration = Nothing, actionLabel = Nothing } s0
                 _ = Toast.view identity s1
             in
             Expect.pass
         , test "BottomRight renders" <| \_ ->
             let
-                s0 = Toast.init { position = Toast.BottomRight, maxVisible = 3 }
-                ( s1, _ ) = Toast.add { severity = Toast.Info, message = "test", dismissible = True } s0
+                s0 = Toast.init (Toast.defaults |> Toast.withPosition Toast.BottomRight |> Toast.withMaxVisible 3)
+                ( s1, _ ) = Toast.add { severity = Toast.Info, message = "test", dismissible = True, duration = Nothing, actionLabel = Nothing } s0
                 _ = Toast.view identity s1
             in
             Expect.pass
         , test "maxVisible limits rendered toasts" <| \_ ->
             let
-                s0 = Toast.init { position = Toast.TopRight, maxVisible = 2 }
-                ( s1, _ ) = Toast.add { severity = Toast.Info, message = "1", dismissible = True } s0
-                ( s2, _ ) = Toast.add { severity = Toast.Info, message = "2", dismissible = True } s1
-                ( s3, _ ) = Toast.add { severity = Toast.Info, message = "3", dismissible = True } s2
+                s0 = Toast.init (Toast.defaults |> Toast.withPosition Toast.TopRight |> Toast.withMaxVisible 2)
+                ( s1, _ ) = Toast.add { severity = Toast.Info, message = "1", dismissible = True, duration = Nothing, actionLabel = Nothing } s0
+                ( s2, _ ) = Toast.add { severity = Toast.Info, message = "2", dismissible = True, duration = Nothing, actionLabel = Nothing } s1
+                ( s3, _ ) = Toast.add { severity = Toast.Info, message = "3", dismissible = True, duration = Nothing, actionLabel = Nothing } s2
                 _ = Toast.view identity s3
             in
             Expect.pass

@@ -1,41 +1,77 @@
 module Ui.Toast exposing
     ( State, Msg(..), OutMsg(..)
-    , Position(..), Severity(..), Toast, ToastId, ToastEntry
-    , init, update, view
-    , add, dismiss, clear
-    , toasts, toastCount
-    , SimpleAttribute
+    , Position(..), Severity(..), TransitionState(..), Toast, ToastId, ToastEntry
+    , Config, defaults
+    , withPosition, withMaxVisible, withDefaultDuration, withPauseOnHover
+    , withEnterDuration, withExitDuration, withMaxQueue
+    , init, update, view, subscriptions, tickInterval
+    , add, addSimple, dismiss, clear, updateToast
+    , toasts, entries, toastCount, isVisible, visibleCount, queuedCount
+    , toastIdToString, positionToString, severityToString, transitionToString
+    , SimpleAttribute, ToastParts
     , simple
     , simpleOnMsg, simplePosition, simpleMaxVisible
-    , simpleRenderContainer, simpleRenderToast
+    , simpleRenderContainer, simpleRenderRegion, simpleRenderToast
     , simpleHtmlAttributes
     )
 
-{-| Accessible toast notification queue with auto-dismiss, positioning,
-and ARIA live region support.
+{-| Accessible toast notifications: a visible stack with an overflow queue,
+auto-dismiss timers that pause while the pointer or keyboard focus is inside
+the container, `Entering`/`Active`/`Exiting` transition states for CSS
+animation, optional action buttons, and separate ARIA live regions.
 
-Toast notifications use `role="status"` and `aria-live="polite"` to
-announce additions to screen readers without interrupting the user.
+Info, Success and Warning toasts are announced through a polite live region
+(`role="status"`, `aria-live="polite"`). Error toasts go to an assertive
+region (`role="alert"`, `aria-live="assertive"`) and, unless they are given
+an explicit duration, are **not** auto-dismissed (WCAG 2.2.1 Timing
+Adjustable).
+
+Timers are driven by `subscriptions`, which ticks every `tickInterval`
+milliseconds while any toast is visible or queued. Without the subscription
+toasts never advance past `Entering` and never auto-dismiss.
+
+    type Msg = ToastMsg Ui.Toast.Msg
+
+    init = { toasts = Ui.Toast.init Ui.Toast.defaults }
+
+    subscriptions model = Ui.Toast.subscriptions ToastMsg model.toasts
+
+    -- somewhere in update:
+    ( toasts, _ ) = Ui.Toast.addSimple Ui.Toast.Success "Saved" model.toasts
 
 # State
 @docs State, Msg, OutMsg
 
+# Types
+@docs Position, Severity, TransitionState, Toast, ToastId, ToastEntry
+
 # Configuration
-@docs Position, Severity, Toast, ToastId
+@docs Config, defaults
+@docs withPosition, withMaxVisible, withDefaultDuration, withPauseOnHover
+@docs withEnterDuration, withExitDuration, withMaxQueue
 
 # TEA
-@docs init, update, view
+@docs init, update, view, subscriptions, tickInterval
 
 # Queue Management
-@docs add, dismiss, clear
+@docs add, addSimple, dismiss, clear, updateToast
 
 # Queries
-@docs toasts, toastCount
+@docs toasts, entries, toastCount, isVisible, visibleCount, queuedCount
+@docs toastIdToString, positionToString, severityToString, transitionToString
+
+# Builder
+@docs SimpleAttribute, ToastParts, simple
+@docs simpleOnMsg, simplePosition, simpleMaxVisible
+@docs simpleRenderContainer, simpleRenderRegion, simpleRenderToast
+@docs simpleHtmlAttributes
 -}
 
 import Html
 import Html.Attributes as Attr
 import Html.Events as Events
+import Json.Decode as Decode
+import Time
 
 
 -- TYPES
@@ -47,20 +83,45 @@ type State
 
 
 type alias StateRecord =
-    { queue : List ToastEntry
+    { config : Config
+    , active : List ActiveToast
+    , queued : List QueuedToast
     , nextId : Int
-    , position : Position
-    , maxVisible : Int
+    , hovered : Bool
+    , focused : Bool
     }
 
 
-{-| Internal representation of a toast in the queue, exposed for custom
-renderers passed to `simpleRenderToast`. -}
+type alias ActiveToast =
+    { id : ToastId
+    , severity : Severity
+    , message : String
+    , dismissible : Bool
+    , actionLabel : Maybe String
+    , transition : TransitionState
+    , remainingMs : Int
+    , duration : Maybe Int
+    }
+
+
+type alias QueuedToast =
+    { id : ToastId
+    , severity : Severity
+    , message : String
+    , dismissible : Bool
+    , actionLabel : Maybe String
+    , duration : Maybe Int
+    }
+
+
+{-| Read-only view of a visible toast, handed to custom renderers. -}
 type alias ToastEntry =
     { id : ToastId
     , severity : Severity
     , message : String
     , dismissible : Bool
+    , actionLabel : Maybe String
+    , transition : TransitionState
     }
 
 
@@ -69,17 +130,35 @@ type ToastId
     = ToastId Int
 
 
-{-| Opaque internal messages. Delegate to `update`. -}
+{-| Internal messages. Delegate to `update`.
+
+`Tick` is produced by `subscriptions`; the pointer and focus messages
+pause timers while the user is interacting with the container.
+-}
 type Msg
-    = DismissToast ToastId
+    = DismissClicked ToastId
+    | ActionClicked ToastId
+    | Tick Time.Posix
+    | MouseEnter
+    | MouseLeave
+    | FocusIn
+    | FocusOut
 
 
-{-| Meaningful events communicated to the parent. -}
+{-| Events communicated to the parent.
+
+  - `Dismissed` is emitted when the user clicks a toast's dismiss button.
+  - `ActionTriggered` is emitted when the user clicks a toast's action
+    button (the toast then starts exiting).
+
+Auto-dismissal and programmatic `dismiss` do not emit an `OutMsg`.
+-}
 type OutMsg
     = Dismissed ToastId
+    | ActionTriggered ToastId
 
 
-{-| Positioning of the toast container. -}
+{-| Screen position of the toast container, emitted as `data-position`. -}
 type Position
     = TopLeft
     | TopCenter
@@ -89,7 +168,7 @@ type Position
     | BottomRight
 
 
-{-| Visual severity level for toast styling. -}
+{-| Severity of a toast. `Error` uses the assertive live region. -}
 type Severity
     = Info
     | Success
@@ -97,143 +176,412 @@ type Severity
     | Error
 
 
-{-| Configuration for creating a toast notification. -}
+{-| Lifecycle of a visible toast, emitted as `data-state` (`entering`,
+`active`, `exiting`) so CSS can animate it. -}
+type TransitionState
+    = Entering
+    | Active
+    | Exiting
+
+
+{-| A toast to add.
+
+  - `duration`: auto-dismiss after this many milliseconds. `Nothing` uses
+    `Config.defaultDuration`, except for `Error`, which then stays until
+    dismissed.
+  - `actionLabel`: render an action button (for example `"Undo"`).
+-}
 type alias Toast =
     { severity : Severity
     , message : String
     , dismissible : Bool
+    , duration : Maybe Int
+    , actionLabel : Maybe String
     }
+
+
+-- CONFIG
+
+
+{-| Toast system configuration.
+
+  - `position`: where the container sits (`data-position`).
+  - `maxVisible`: toasts shown at once; more are queued.
+  - `defaultDuration`: auto-dismiss time in ms for toasts without a duration.
+  - `pauseOnHover`: pause all timers while the pointer or focus is inside.
+  - `enterDurationMs` / `exitDurationMs`: time spent in `Entering` / `Exiting`.
+  - `maxQueue`: queued toasts kept; the oldest are dropped beyond this.
+-}
+type alias Config =
+    { position : Position
+    , maxVisible : Int
+    , defaultDuration : Int
+    , pauseOnHover : Bool
+    , enterDurationMs : Int
+    , exitDurationMs : Int
+    , maxQueue : Int
+    }
+
+
+{-| TopRight, 5 visible, 5000 ms, pause on hover, 300 ms enter, 200 ms exit,
+queue of 50. -}
+defaults : Config
+defaults =
+    { position = TopRight
+    , maxVisible = 5
+    , defaultDuration = 5000
+    , pauseOnHover = True
+    , enterDurationMs = 300
+    , exitDurationMs = 200
+    , maxQueue = 50
+    }
+
+
+{-| Set the container position. -}
+withPosition : Position -> Config -> Config
+withPosition pos config =
+    { config | position = pos }
+
+
+{-| Set how many toasts are visible at once (at least 1). -}
+withMaxVisible : Int -> Config -> Config
+withMaxVisible n config =
+    { config | maxVisible = max 1 n }
+
+
+{-| Set the default auto-dismiss duration in ms (at least 100). -}
+withDefaultDuration : Int -> Config -> Config
+withDefaultDuration ms config =
+    { config | defaultDuration = max 100 ms }
+
+
+{-| Enable or disable pausing timers while hovered or focused. -}
+withPauseOnHover : Bool -> Config -> Config
+withPauseOnHover enabled config =
+    { config | pauseOnHover = enabled }
+
+
+{-| Set the enter animation time in ms. -}
+withEnterDuration : Int -> Config -> Config
+withEnterDuration ms config =
+    { config | enterDurationMs = max 0 ms }
+
+
+{-| Set the exit animation time in ms. -}
+withExitDuration : Int -> Config -> Config
+withExitDuration ms config =
+    { config | exitDurationMs = max 0 ms }
+
+
+{-| Set the maximum queue length (at least 1). -}
+withMaxQueue : Int -> Config -> Config
+withMaxQueue n config =
+    { config | maxQueue = max 1 n }
 
 
 -- INIT
 
 
-{-| Initialize toast state with position and maximum visible count. -}
-init : { position : Position, maxVisible : Int } -> State
+{-| Create an empty toast state.
+
+    Ui.Toast.init (Ui.Toast.defaults |> Ui.Toast.withPosition Ui.Toast.BottomRight)
+-}
+init : Config -> State
 init config =
     State
-        { queue = []
+        { config = config
+        , active = []
+        , queued = []
         , nextId = 0
-        , position = config.position
-        , maxVisible = config.maxVisible
+        , hovered = False
+        , focused = False
         }
 
 
 -- UPDATE
 
 
-{-| Process an internal message. Returns updated state and an optional
-OutMsg when a toast is dismissed. -}
+{-| Process an internal message. -}
 update : Msg -> State -> ( State, Maybe OutMsg )
 update msg (State state) =
     case msg of
-        DismissToast toastId ->
-            ( State { state | queue = List.filter (\e -> e.id /= toastId) state.queue }
-            , Just (Dismissed toastId)
-            )
+        DismissClicked tid ->
+            ( State (beginExit tid state), Just (Dismissed tid) )
+
+        ActionClicked tid ->
+            ( State (beginExit tid state), Just (ActionTriggered tid) )
+
+        Tick _ ->
+            ( State (tickState state), Nothing )
+
+        MouseEnter ->
+            ( State { state | hovered = True }, Nothing )
+
+        MouseLeave ->
+            ( State { state | hovered = False }, Nothing )
+
+        FocusIn ->
+            ( State { state | focused = True }, Nothing )
+
+        FocusOut ->
+            ( State { state | focused = False }, Nothing )
+
+
+{-| Milliseconds between `Tick`s while toasts are present. -}
+tickInterval : Int
+tickInterval =
+    100
+
+
+{-| Timer subscription. Active only while toasts are visible or queued. -}
+subscriptions : (Msg -> msg) -> State -> Sub msg
+subscriptions toMsg (State state) =
+    if List.isEmpty state.active && List.isEmpty state.queued then
+        Sub.none
+
+    else
+        Time.every (toFloat tickInterval) (\t -> toMsg (Tick t))
+
+
+beginExit : ToastId -> StateRecord -> StateRecord
+beginExit tid state =
+    { state | active = List.map (setExiting tid state.config.exitDurationMs) state.active }
+
+
+setExiting : ToastId -> Int -> ActiveToast -> ActiveToast
+setExiting tid exitMs t =
+    if t.id == tid && t.transition /= Exiting then
+        { t | transition = Exiting, remainingMs = exitMs }
+
+    else
+        t
+
+
+isPaused : StateRecord -> Bool
+isPaused state =
+    state.config.pauseOnHover && (state.hovered || state.focused)
+
+
+tickState : StateRecord -> StateRecord
+tickState state =
+    let
+        alive =
+            state.active
+                |> List.map (tickOne (isPaused state) state.config)
+                |> List.filter (\t -> t.remainingMs > 0 || t.transition /= Exiting)
+    in
+    promote { state | active = alive }
+
+
+tickOne : Bool -> Config -> ActiveToast -> ActiveToast
+tickOne paused config toast =
+    let
+        left =
+            toast.remainingMs - tickInterval
+    in
+    case toast.transition of
+        Entering ->
+            if left <= 0 then
+                { toast | transition = Active, remainingMs = Maybe.withDefault 0 toast.duration }
+
+            else
+                { toast | remainingMs = left }
+
+        Active ->
+            case toast.duration of
+                Nothing ->
+                    toast
+
+                Just _ ->
+                    if paused then
+                        toast
+
+                    else if left <= 0 then
+                        { toast | transition = Exiting, remainingMs = config.exitDurationMs }
+
+                    else
+                        { toast | remainingMs = left }
+
+        Exiting ->
+            { toast | remainingMs = left }
+
+
+promote : StateRecord -> StateRecord
+promote state =
+    let
+        slots =
+            max 0 (state.config.maxVisible - List.length state.active)
+    in
+    { state
+        | active = state.active ++ List.map (activate state.config) (List.take slots state.queued)
+        , queued = List.drop slots state.queued
+    }
+
+
+activate : Config -> QueuedToast -> ActiveToast
+activate config q =
+    { id = q.id
+    , severity = q.severity
+    , message = q.message
+    , dismissible = q.dismissible
+    , actionLabel = q.actionLabel
+    , transition = if config.enterDurationMs <= 0 then Active else Entering
+    , remainingMs =
+        if config.enterDurationMs <= 0 then
+            Maybe.withDefault 0 q.duration
+
+        else
+            config.enterDurationMs
+    , duration = q.duration
+    }
 
 
 -- QUEUE MANAGEMENT
 
 
-{-| Add a toast to the queue. Returns the updated state and the assigned
-ToastId for later dismissal. -}
+{-| Add a toast. It becomes visible immediately when there is room,
+otherwise it is queued. Returns the assigned id. -}
 add : Toast -> State -> ( State, ToastId )
 add toast (State state) =
     let
         newId =
             ToastId state.nextId
 
+        duration =
+            case toast.duration of
+                Just ms ->
+                    Just (max 0 ms)
+
+                Nothing ->
+                    if toast.severity == Error then
+                        Nothing
+
+                    else
+                        Just state.config.defaultDuration
+
         entry =
             { id = newId
             , severity = toast.severity
             , message = toast.message
             , dismissible = toast.dismissible
+            , actionLabel = toast.actionLabel
+            , duration = duration
             }
+
+        queued =
+            capQueue state.config.maxQueue (state.queued ++ [ entry ])
     in
-    ( State
-        { state
-            | queue = state.queue ++ [ entry ]
-            , nextId = state.nextId + 1
+    ( State (promote { state | queued = queued, nextId = state.nextId + 1 }), newId )
+
+
+capQueue : Int -> List QueuedToast -> List QueuedToast
+capQueue maxQ q =
+    let
+        len =
+            List.length q
+    in
+    if len > maxQ then
+        List.drop (len - maxQ) q
+
+    else
+        q
+
+
+{-| Add a dismissible toast with the default duration and no action. -}
+addSimple : Severity -> String -> State -> ( State, ToastId )
+addSimple severity message =
+    add
+        { severity = severity
+        , message = message
+        , dismissible = True
+        , duration = Nothing
+        , actionLabel = Nothing
         }
-    , newId
-    )
 
 
-{-| Dismiss a specific toast by ID. -}
+{-| Start the exit transition of a toast. It is removed after
+`exitDurationMs`; a queued toast with this id is dropped at once. -}
 dismiss : ToastId -> State -> State
-dismiss toastId (State state) =
-    State { state | queue = List.filter (\e -> e.id /= toastId) state.queue }
+dismiss tid (State state) =
+    State (beginExit tid { state | queued = List.filter (\q -> q.id /= tid) state.queued })
 
 
-{-| Clear all toasts. -}
+{-| Remove every visible and queued toast immediately. -}
 clear : State -> State
 clear (State state) =
-    State { state | queue = [] }
+    State { state | active = [], queued = [] }
+
+
+{-| Replace the message of a visible or queued toast, for example to turn
+"Saving..." into "Saved". -}
+updateToast : ToastId -> String -> State -> State
+updateToast tid message (State state) =
+    State
+        { state
+            | active = List.map (\t -> if t.id == tid then { t | message = message } else t) state.active
+            , queued = List.map (\q -> if q.id == tid then { q | message = message } else q) state.queued
+        }
 
 
 -- QUERIES
 
 
-{-| Get the list of currently visible toast IDs and severities. -}
+{-| Ids and severities of the visible toasts, oldest first. -}
 toasts : State -> List ( ToastId, Severity )
-toasts (State state) =
-    List.map (\e -> ( e.id, e.severity )) (List.take state.maxVisible state.queue)
+toasts state =
+    List.map (\e -> ( e.id, e.severity )) (entries state)
 
 
-{-| Get the total number of toasts in the queue. -}
+{-| The visible toasts, oldest first. -}
+entries : State -> List ToastEntry
+entries (State state) =
+    List.map toEntry state.active
+
+
+toEntry : ActiveToast -> ToastEntry
+toEntry t =
+    { id = t.id
+    , severity = t.severity
+    , message = t.message
+    , dismissible = t.dismissible
+    , actionLabel = t.actionLabel
+    , transition = t.transition
+    }
+
+
+{-| Visible plus queued toasts. -}
 toastCount : State -> Int
-toastCount (State state) =
-    List.length state.queue
+toastCount state =
+    visibleCount state + queuedCount state
 
 
--- VIEW
+{-| Whether a toast is currently visible (including while exiting). -}
+isVisible : ToastId -> State -> Bool
+isVisible tid (State state) =
+    List.any (\t -> t.id == tid) state.active
 
 
-{-| Render the toast container with correct ARIA live region attributes. -}
-view : (Msg -> msg) -> State -> Html.Html msg
-view toMsg (State state) =
-    let
-        visibleEntries =
-            List.take state.maxVisible state.queue
-
-        containerAttrs =
-            [ Attr.attribute "role" "status"
-            , Attr.attribute "aria-live" "polite"
-            , Attr.attribute "aria-relevant" "additions"
-            , Attr.attribute "data-position" (positionStr state.position)
-            ]
-
-        renderedToasts =
-            List.map (viewToast toMsg) visibleEntries
-    in
-    Html.div containerAttrs renderedToasts
+{-| Number of visible toasts. -}
+visibleCount : State -> Int
+visibleCount (State state) =
+    List.length state.active
 
 
-viewToast : (Msg -> msg) -> ToastEntry -> Html.Html msg
-viewToast toMsg entry =
-    let
-        dismissBtn =
-            if entry.dismissible then
-                Html.button
-                    [ Events.onClick (toMsg (DismissToast entry.id))
-                    , Attr.attribute "aria-label" "Dismiss notification"
-                    ]
-                    [ Html.text "\u{00D7}" ]
-            else
-                Html.text ""
-    in
-    Html.div
-        [ Attr.attribute "data-severity" (severityStr entry.severity)
-        , Attr.attribute "role" "alert"
-        ]
-        [ Html.div [] [ Html.text entry.message ]
-        , dismissBtn
-        ]
+{-| Number of queued (not yet visible) toasts. -}
+queuedCount : State -> Int
+queuedCount (State state) =
+    List.length state.queued
 
 
-positionStr : Position -> String
-positionStr position =
+{-| Stable string form of an id, for `Html.Keyed` keys and DOM ids. -}
+toastIdToString : ToastId -> String
+toastIdToString (ToastId n) =
+    "toast-" ++ String.fromInt n
+
+
+{-| `"top-left"`, `"bottom-center"`, ... as used in `data-position`. -}
+positionToString : Position -> String
+positionToString position =
     case position of
         TopLeft -> "top-left"
         TopCenter -> "top-center"
@@ -243,8 +591,9 @@ positionStr position =
         BottomRight -> "bottom-right"
 
 
-severityStr : Severity -> String
-severityStr severity =
+{-| `"info"`, `"success"`, `"warning"` or `"error"` as used in `data-severity`. -}
+severityToString : Severity -> String
+severityToString severity =
     case severity of
         Info -> "info"
         Success -> "success"
@@ -252,189 +601,225 @@ severityStr severity =
         Error -> "error"
 
 
+{-| `"entering"`, `"active"` or `"exiting"` as used in `data-state`. -}
+transitionToString : TransitionState -> String
+transitionToString tr =
+    case tr of
+        Entering -> "entering"
+        Active -> "active"
+        Exiting -> "exiting"
+
+
+-- VIEW
+
+
+{-| Render the toasts with the default markup. Same as
+`simple [ simpleOnMsg toMsg ]`. -}
+view : (Msg -> msg) -> State -> Html.Html msg
+view toMsg =
+    simple [ simpleOnMsg toMsg ]
+
+
 -- BUILDER API
 
 
-{-| Opaque attribute for configuring the simple toast builder. -}
+{-| Opaque attribute for `simple`. -}
 type SimpleAttribute msg
     = SimpleAttribute (ToastBuilder msg -> ToastBuilder msg)
 
 
-{-| Builder record holding all configuration for `simple`. -}
+{-| What a custom toast renderer receives besides the `ToastEntry`:
+
+  - `attributes`: `data-severity`, `data-state` and the toast's DOM id;
+    spread them on the toast's root element.
+  - `action`: renders the action button (wired to `ActionClicked`), or
+    nothing when the toast has no action. Extra attributes are appended.
+  - `dismiss`: renders the dismiss button (wired to `DismissClicked`,
+    labelled "Dismiss notification"), or nothing when not dismissible.
+    The list of children replaces the default `×` glyph when non-empty.
+-}
+type alias ToastParts msg =
+    { attributes : List (Html.Attribute msg)
+    , action : List (Html.Attribute msg) -> Html.Html msg
+    , dismiss : List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg
+    }
+
+
 type alias ToastBuilder msg =
     { toMsg : Maybe (Msg -> msg)
-    , position : Position
-    , maxVisible : Int
-    , renderContainer : Maybe (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg)
-    , renderToast : Maybe (ToastEntry -> List (Html.Attribute msg) -> Html.Html msg)
+    , position : Maybe Position
+    , maxVisible : Maybe Int
+    , renderContainer : List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg
+    , renderRegion : Severity -> List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg
+    , renderToast : ToastEntry -> ToastParts msg -> Html.Html msg
     , htmlAttributes : List (Html.Attribute msg)
     }
 
 
-{-| Render the toast container with sensible defaults. When `simpleOnMsg`
-is provided the dismiss buttons are interactive; otherwise a static HTML
-representation is rendered. The `State` carries the current toast
-queue. -}
+{-| Render the container with its two live regions. With `simpleOnMsg`
+the buttons and the hover/focus pause are wired; without it a static
+rendering is produced (useful for previews and tests). -}
 simple : List (SimpleAttribute msg) -> State -> Html.Html msg
-simple attrs state =
+simple attrs (State state) =
     let
-        defaultBuilder =
-            { toMsg = Nothing
-            , position = BottomRight
-            , maxVisible = 5
-            , renderContainer = Nothing
-            , renderToast = Nothing
-            , htmlAttributes = []
-            }
-
         builder =
             List.foldl (\(SimpleAttribute fn) b -> fn b) defaultBuilder attrs
 
-        containerRenderer =
-            Maybe.withDefault (\a c -> Html.div a c) builder.renderContainer
-    in
-    case builder.toMsg of
-        Just wrap ->
-            simpleInteractiveToasts builder wrap containerRenderer state
-
-        Nothing ->
-            simpleStaticToasts builder containerRenderer state
-
-
-simpleInteractiveToasts :
-    ToastBuilder msg
-    -> (Msg -> msg)
-    -> (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg)
-    -> State
-    -> Html.Html msg
-simpleInteractiveToasts builder wrap containerRenderer (State state) =
-    let
-        visibleEntries =
-            List.take builder.maxVisible state.queue
-
-        containerAttrs =
-            [ Attr.attribute "role" "status"
-            , Attr.attribute "aria-live" "polite"
-            , Attr.attribute "aria-relevant" "additions"
-            , Attr.attribute "data-position" (positionStr builder.position)
-            ] ++ builder.htmlAttributes
-
-        toastRenderer =
-            Maybe.withDefault (defaultToastRenderer (Just wrap)) builder.renderToast
-
-        renderedToasts =
-            List.map
-                (\entry ->
-                    let
-                        attrs =
-                            [ Attr.attribute "data-severity" (severityStr entry.severity)
-                            , Attr.attribute "role" "alert"
-                            ]
-                    in
-                    toastRenderer entry attrs
-                )
-                visibleEntries
-    in
-    containerRenderer containerAttrs renderedToasts
-
-
-simpleStaticToasts :
-    ToastBuilder msg
-    -> (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg)
-    -> State
-    -> Html.Html msg
-simpleStaticToasts builder containerRenderer (State state) =
-    let
-        visibleEntries =
-            List.take builder.maxVisible state.queue
-
-        containerAttrs =
-            [ Attr.attribute "role" "status"
-            , Attr.attribute "aria-live" "polite"
-            , Attr.attribute "aria-relevant" "additions"
-            , Attr.attribute "data-position" (positionStr builder.position)
-            ] ++ builder.htmlAttributes
-
-        toastRenderer =
-            Maybe.withDefault (defaultToastRenderer Nothing) builder.renderToast
-
-        renderedToasts =
-            List.map
-                (\entry ->
-                    let
-                        attrs =
-                            [ Attr.attribute "data-severity" (severityStr entry.severity)
-                            , Attr.attribute "role" "alert"
-                            ]
-                    in
-                    toastRenderer entry attrs
-                )
-                visibleEntries
-    in
-    containerRenderer containerAttrs renderedToasts
-
-
-defaultToastRenderer : Maybe (Msg -> msg) -> ToastEntry -> List (Html.Attribute msg) -> Html.Html msg
-defaultToastRenderer maybeWrap entry attrs =
-    let
-        dismissBtn =
-            case maybeWrap of
-                Just wrap ->
-                    if entry.dismissible then
-                        Html.button
-                            [ Events.onClick (wrap (DismissToast entry.id))
-                            , Attr.attribute "aria-label" "Dismiss notification"
-                            ]
-                            [ Html.text "\u{00D7}" ]
-                    else
-                        Html.text ""
+        visible =
+            case builder.maxVisible of
+                Just n ->
+                    List.take n state.active
 
                 Nothing ->
-                    if entry.dismissible then
-                        Html.button
-                            [ Attr.attribute "aria-label" "Dismiss notification" ]
-                            [ Html.text "\u{00D7}" ]
+                    state.active
+
+        position =
+            Maybe.withDefault state.config.position builder.position
+
+        pauseHandlers =
+            case builder.toMsg of
+                Just wrap ->
+                    if state.config.pauseOnHover then
+                        [ Events.onMouseEnter (wrap MouseEnter)
+                        , Events.onMouseLeave (wrap MouseLeave)
+                        , Events.on "focusin" (Decode.succeed (wrap FocusIn))
+                        , Events.on "focusout" (Decode.succeed (wrap FocusOut))
+                        ]
+
                     else
-                        Html.text ""
+                        []
+
+                Nothing ->
+                    []
+
+        containerAttrs =
+            [ Attr.attribute "role" "region"
+            , Attr.attribute "aria-label" "Notifications"
+            , Attr.attribute "data-position" (positionToString position)
+            ]
+                ++ pauseHandlers
+                ++ builder.htmlAttributes
+
+        render entry =
+            builder.renderToast (toEntry entry) (toastParts builder.toMsg entry)
+
+        region severity role live items =
+            builder.renderRegion severity
+                [ Attr.attribute "role" role
+                , Attr.attribute "aria-live" live
+                , Attr.attribute "aria-atomic" "false"
+                , Attr.attribute "aria-relevant" "additions"
+                ]
+                (List.map render items)
     in
-    Html.div attrs
-        [ Html.div [] [ Html.text entry.message ]
-        , dismissBtn
+    builder.renderContainer containerAttrs
+        [ region Info "status" "polite" (List.filter (\t -> t.severity /= Error) visible)
+        , region Error "alert" "assertive" (List.filter (\t -> t.severity == Error) visible)
         ]
 
 
-{-| Provide a message wrapper to enable interactive dismiss behaviour. -}
+defaultBuilder : ToastBuilder msg
+defaultBuilder =
+    { toMsg = Nothing
+    , position = Nothing
+    , maxVisible = Nothing
+    , renderContainer = Html.div
+    , renderRegion = \_ -> Html.ol
+    , renderToast = defaultToastRenderer
+    , htmlAttributes = []
+    }
+
+
+toastParts : Maybe (Msg -> msg) -> ActiveToast -> ToastParts msg
+toastParts maybeWrap entry =
+    let
+        onClick m =
+            case maybeWrap of
+                Just wrap ->
+                    [ Events.onClick (wrap m) ]
+
+                Nothing ->
+                    []
+    in
+    { attributes =
+        [ Attr.id (toastIdToString entry.id)
+        , Attr.attribute "data-severity" (severityToString entry.severity)
+        , Attr.attribute "data-state" (transitionToString entry.transition)
+        ]
+    , action =
+        \extra ->
+            case entry.actionLabel of
+                Just label ->
+                    Html.button
+                        ([ Attr.type_ "button" ] ++ onClick (ActionClicked entry.id) ++ extra)
+                        [ Html.text label ]
+
+                Nothing ->
+                    Html.text ""
+    , dismiss =
+        \extra children ->
+            if entry.dismissible then
+                Html.button
+                    ([ Attr.type_ "button", Attr.attribute "aria-label" "Dismiss notification" ]
+                        ++ onClick (DismissClicked entry.id)
+                        ++ extra
+                    )
+                    (if List.isEmpty children then [ Html.text "\u{00D7}" ] else children)
+
+            else
+                Html.text ""
+    }
+
+
+defaultToastRenderer : ToastEntry -> ToastParts msg -> Html.Html msg
+defaultToastRenderer entry parts =
+    Html.li parts.attributes
+        [ Html.div [] [ Html.text entry.message ]
+        , parts.action []
+        , parts.dismiss [] []
+        ]
+
+
+{-| Wire interactivity (buttons, hover/focus pause). -}
 simpleOnMsg : (Msg -> msg) -> SimpleAttribute msg
 simpleOnMsg wrap =
     SimpleAttribute (\b -> { b | toMsg = Just wrap })
 
 
-{-| Set the toast container position. -}
+{-| Override the `data-position` from the state's `Config`. -}
 simplePosition : Position -> SimpleAttribute msg
 simplePosition p =
-    SimpleAttribute (\b -> { b | position = p })
+    SimpleAttribute (\b -> { b | position = Just p })
 
 
-{-| Set the maximum number of visible toasts. -}
+{-| Render at most this many of the visible toasts. Queueing is governed by
+`Config.maxVisible`; this only limits rendering. -}
 simpleMaxVisible : Int -> SimpleAttribute msg
 simpleMaxVisible n =
-    SimpleAttribute (\b -> { b | maxVisible = n })
+    SimpleAttribute (\b -> { b | maxVisible = Just n })
 
 
-{-| Override the container renderer. -}
+{-| Override the outer container (`role="region"`). It receives the
+container attributes and the two live-region children. -}
 simpleRenderContainer : (List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg) -> SimpleAttribute msg
 simpleRenderContainer fn =
-    SimpleAttribute (\b -> { b | renderContainer = Just fn })
+    SimpleAttribute (\b -> { b | renderContainer = fn })
 
 
-{-| Override the individual toast renderer. The function receives the
-toast entry and ARIA attributes. -}
-simpleRenderToast : (ToastEntry -> List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute msg
+{-| Override a live-region list (default `ol`). The severity is `Info` for
+the polite region and `Error` for the assertive one. -}
+simpleRenderRegion : (Severity -> List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderRegion fn =
+    SimpleAttribute (\b -> { b | renderRegion = fn })
+
+
+{-| Override how a single toast is rendered (default `li`). -}
+simpleRenderToast : (ToastEntry -> ToastParts msg -> Html.Html msg) -> SimpleAttribute msg
 simpleRenderToast fn =
-    SimpleAttribute (\b -> { b | renderToast = Just fn })
+    SimpleAttribute (\b -> { b | renderToast = fn })
 
 
-{-| Add extra HTML attributes to the root element. -}
+{-| Add extra HTML attributes to the container. -}
 simpleHtmlAttributes : List (Html.Attribute msg) -> SimpleAttribute msg
 simpleHtmlAttributes a =
     SimpleAttribute (\b -> { b | htmlAttributes = b.htmlAttributes ++ a })
