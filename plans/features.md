@@ -37,7 +37,7 @@ Features:
 - [ ] Lazy loading (expand triggers callback, children loaded on demand)
 - [ ] Multi-select with Ctrl+Click and Shift+Click
 - [ ] Integration with canopy/virtual-list for large trees
-- [ ] Drag-and-drop reordering (via canopy/drag-and-drop)
+- [ ] Drag-and-drop reordering (via canopy/dnd)
 
 ### Ui.DatePicker
 
